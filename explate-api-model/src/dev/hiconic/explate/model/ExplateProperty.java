@@ -19,4 +19,13 @@ public interface ExplateProperty extends GenericEntity {
     String getDescription();
     void setDescription(String description);
 
+    boolean getMandatory();
+    void setMandatory(boolean mandatory);
+
+    boolean getTimeZoneless();
+    void setTimeZoneless(boolean timeZoneless);
+
+    String getTemporalType();
+    void setTemporalType(String temporalType);
+
 }

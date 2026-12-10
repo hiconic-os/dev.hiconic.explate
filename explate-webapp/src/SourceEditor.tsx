@@ -35,15 +35,16 @@ const colors = HighlightStyle.define([
 const editorTheme = EditorView.theme({
   "&": { height: "100%", backgroundColor: "var(--editor-bg)", color: "var(--editor-text)" },
   ".cm-scroller": { fontFamily: '"JetBrains Mono Variable", ui-monospace, monospace', fontSize: "14px", lineHeight: "1.65" },
-  ".cm-content": { padding: "13px 15px", caretColor: "#a8e7ed" },
+  ".cm-content": { padding: "13px 15px", caretColor: "var(--editor-caret)" },
+  ".cm-cursor": { borderLeft: "2px solid var(--editor-caret)" },
   ".cm-line": { padding: "0" },
   ".cm-gutters": { backgroundColor: "var(--editor-gutter)", color: "var(--muted)", borderRight: "1px solid var(--border)" },
   ".cm-activeLine": { backgroundColor: "var(--cm-active)" },
   ".cm-activeLineGutter": { backgroundColor: "var(--cm-active)" },
   "&.cm-focused": { outline: "none" },
-  ".cm-template-output": { color: "#9de2cf", fontWeight: "600" },
-  ".cm-template-comment": { color: "#8296a7", fontStyle: "italic" },
-  ".cm-template-instruction": { color: "#e6c382", fontWeight: "600" }
+  ".cm-template-output": { color: "var(--cm-output)", fontWeight: "600" },
+  ".cm-template-comment": { color: "var(--cm-comment)", fontStyle: "italic" },
+  ".cm-template-instruction": { color: "var(--cm-instruction)", fontWeight: "600" }
 });
 
 const list = <T,>(value: Iterable<T> | null | undefined): T[] => value ? Array.from(value) : [];

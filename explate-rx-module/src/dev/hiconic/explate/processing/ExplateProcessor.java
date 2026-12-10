@@ -24,6 +24,9 @@ import com.braintribe.model.generic.reflection.GenericModelType;
 import com.braintribe.model.generic.reflection.MapType;
 import com.braintribe.model.generic.annotation.meta.PositionalArguments;
 import com.braintribe.model.meta.data.prompt.Description;
+import com.braintribe.model.meta.data.prompt.Temporal;
+import com.braintribe.model.meta.data.prompt.TimeZoneless;
+import com.braintribe.model.meta.data.constraint.Mandatory;
 import com.braintribe.model.processing.meta.cmd.CmdResolver;
 import com.braintribe.model.processing.meta.oracle.EntityTypeOracle;
 import com.braintribe.model.processing.meta.oracle.EnumTypeOracle;
@@ -127,6 +130,12 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
                         p.setKind("property");
                         p.setDescription(description(cmd.getMetaData().entityType(entity)
                                 .property(property.asGmProperty()).meta(Description.T).exclusive()));
+                        var propertyMd = cmd.getMetaData().entityType(entity).property(property.asGmProperty());
+                        p.setMandatory(propertyMd.is(Mandatory.T));
+                        p.setTimeZoneless(propertyMd.is(TimeZoneless.T));
+                        Temporal temporal = propertyMd.meta(Temporal.T).exclusive();
+                        if (temporal != null)
+                            p.setTemporalType(temporal.getTemporalType().name());
                         return p;
                     }).sorted(Comparator.comparing(ExplateProperty::getName)).toList());
         } else if (reflected instanceof EnumType<?> enumType) {

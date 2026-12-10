@@ -64,5 +64,16 @@ export function detectLanguage(): Language {
   return browser in languages ? browser as Language : "en";
 }
 export function translate(language: Language, key: string): string {
-  return messages[language][key] ?? messages.en[key] ?? key;
+  return additions[language][key] ?? messages[language][key] ?? additions.en[key] ?? messages.en[key] ?? key;
 }
+
+const additions: Record<Language, Record<string, string>> = {
+  en: { defaults: "Defaults", mandatory: "Required", temporal: "Temporal", timeZoneless: "Timezoneless", arithmetic: "Arithmetic", collections: "Collections", logic: "Logic", loops: "Loops", conditions: "Conditions", comparisons: "Comparisons", other: "Other", noDefaults: "No defaults are declared for this use case." },
+  de: { defaults: "Vorgaben", mandatory: "Pflichtfeld", temporal: "Zeittyp", timeZoneless: "Ohne Zeitzone", arithmetic: "Arithmetik", collections: "Collections", logic: "Logik", loops: "Schleifen", conditions: "Bedingungen", comparisons: "Vergleiche", other: "Weitere", noDefaults: "Für diesen Anwendungsfall sind keine Vorgaben deklariert." },
+  pt: { defaults: "Predefinições", mandatory: "Obrigatório", temporal: "Temporal", timeZoneless: "Sem fuso horário", arithmetic: "Aritmética", collections: "Coleções", logic: "Lógica", loops: "Ciclos", conditions: "Condições", comparisons: "Comparações", other: "Outros", noDefaults: "Não há predefinições declaradas para este caso." },
+  ru: { defaults: "Значения по умолчанию", mandatory: "Обязательно", temporal: "Временной тип", timeZoneless: "Без часового пояса", arithmetic: "Арифметика", collections: "Коллекции", logic: "Логика", loops: "Циклы", conditions: "Условия", comparisons: "Сравнения", other: "Другое", noDefaults: "Для этого сценария значения по умолчанию не объявлены." },
+  it: { defaults: "Valori predefiniti", mandatory: "Obbligatorio", temporal: "Temporale", timeZoneless: "Senza fuso orario", arithmetic: "Aritmetica", collections: "Collezioni", logic: "Logica", loops: "Cicli", conditions: "Condizioni", comparisons: "Confronti", other: "Altro", noDefaults: "Nessun valore predefinito dichiarato per questo caso." },
+  fr: { defaults: "Valeurs par défaut", mandatory: "Obligatoire", temporal: "Type temporel", timeZoneless: "Sans fuseau horaire", arithmetic: "Arithmétique", collections: "Collections", logic: "Logique", loops: "Boucles", conditions: "Conditions", comparisons: "Comparaisons", other: "Autres", noDefaults: "Aucune valeur par défaut déclarée pour ce cas." },
+  sk: { defaults: "Predvolené hodnoty", mandatory: "Povinné", temporal: "Časový typ", timeZoneless: "Bez časového pásma", arithmetic: "Aritmetika", collections: "Kolekcie", logic: "Logika", loops: "Cykly", conditions: "Podmienky", comparisons: "Porovnania", other: "Ostatné", noDefaults: "Pre tento prípad nie sú deklarované predvolené hodnoty." },
+  es: { defaults: "Valores predeterminados", mandatory: "Obligatorio", temporal: "Temporal", timeZoneless: "Sin zona horaria", arithmetic: "Aritmética", collections: "Colecciones", logic: "Lógica", loops: "Bucles", conditions: "Condiciones", comparisons: "Comparaciones", other: "Otros", noDefaults: "No hay valores predeterminados declarados para este caso." }
+};
