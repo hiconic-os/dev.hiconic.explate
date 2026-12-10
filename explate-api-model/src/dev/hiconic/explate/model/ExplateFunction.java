@@ -25,6 +25,12 @@ public interface ExplateFunction extends GenericEntity {
     String getExampleSyntax();
     void setExampleSyntax(String exampleSyntax);
 
+    String getGuide();
+    void setGuide(String guide);
+
+    String getExampleTemplate();
+    void setExampleTemplate(String exampleTemplate);
+
     java.util.List<ExplateProperty> getArguments();
     void setArguments(java.util.List<ExplateProperty> arguments);
 

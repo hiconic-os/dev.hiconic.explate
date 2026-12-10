@@ -8,10 +8,14 @@ import java.util.stream.Collectors;
 
 import com.braintribe.codec.marshaller.json.JsonStreamMarshaller;
 import com.braintribe.gm.model.reason.Maybe;
+import com.braintribe.gm.model.reason.Reason;
 import com.braintribe.gm.model.reason.Reasons;
 import com.braintribe.gm.model.reason.UnsatisfiedMaybeTunneling;
+import com.braintribe.gm.model.reason.essential.InternalError;
 import com.braintribe.gm.model.reason.essential.InvalidArgument;
 import com.braintribe.gm.model.reason.essential.NotFound;
+import com.braintribe.gm.model.reason.essential.ParseError;
+import com.braintribe.logging.Logger;
 import com.braintribe.model.generic.GMF;
 import com.braintribe.model.generic.reflection.CollectionType;
 import com.braintribe.model.generic.reflection.EntityType;
@@ -29,6 +33,7 @@ import com.braintribe.model.processing.service.impl.AbstractDispatchingServicePr
 import com.braintribe.model.processing.service.impl.DispatchConfiguration;
 
 import dev.hiconic.explate.api.ExplateRegistry;
+import dev.hiconic.explate.api.ExplateFunctionHelp;
 import dev.hiconic.explate.api.ExplateUseCaseDefinition;
 import dev.hiconic.explate.model.ExplateCatalog;
 import dev.hiconic.explate.model.ExplateEnumConstant;
@@ -37,6 +42,7 @@ import dev.hiconic.explate.model.ExplateFunctions;
 import dev.hiconic.explate.model.ExplateHtmlResult;
 import dev.hiconic.explate.model.ExplateProperty;
 import dev.hiconic.explate.model.ExplateType;
+import dev.hiconic.explate.model.ExplateTemplateParseError;
 import dev.hiconic.explate.model.ExplateUseCase;
 import dev.hiconic.explate.model.api.EvaluateExplateHtml;
 import dev.hiconic.explate.model.api.ExplateRequest;
@@ -47,9 +53,11 @@ import dev.hiconic.template.api.Template;
 import dev.hiconic.template.model.core.TemplateNode;
 import dev.hiconic.template.model.core.instr.BlockInstructionNode;
 import dev.hiconic.template.model.core.instr.InstructionNode;
+import dev.hiconic.template.model.parse.TemplateParseError;
 
 /** Projects the registered, effective template configuration into a browsable catalog. */
 public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<ExplateRequest, Object> {
+    private static final Logger logger = Logger.getLogger(ExplateProcessor.class);
     private static final int MAX_SOURCE_LENGTH = 100_000;
     private final ExplateRegistry registry;
 
@@ -77,6 +85,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         result.setUseCaseId(definition.id());
         result.setName(definition.name());
         result.setDescription(definition.description());
+        result.setTranslations(definition.translations());
         result.setIcon(definition.icon());
         result.setInputModel(definition.inputCmdResolver().getModelOracle().getGmMetaModel().getName());
         result.setInputType(definition.inputType().getTypeSignature());
@@ -145,13 +154,13 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         List<ExplateFunction> result = new ArrayList<>();
 
         for (EntityType<?> descriptor : experts.valueDescriptorTypes())
-            result.add(function(descriptor, "value descriptor", definition.instructionCmdResolver()));
+            result.add(function(descriptor, "function", definition));
 
         ModelOracle instructionOracle = definition.instructionCmdResolver().getModelOracle();
         instructionOracle.getTypes().onlyEntities().asTypes().forEach(type -> {
             if (type instanceof EntityType<?> entity && InstructionNode.T.isAssignableFrom(entity)
                     && experts.findEvaluator(entity) != null)
-                result.add(function(entity, "instruction", definition.instructionCmdResolver()));
+                result.add(function(entity, "instruction", definition));
         });
         result.sort(Comparator.comparing(ExplateFunction::getName));
         ExplateFunctions functions = ExplateFunctions.T.create();
@@ -159,13 +168,19 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         return functions;
     }
 
-    private ExplateFunction function(EntityType<?> type, String kind, CmdResolver instructionCmdResolver) {
+    private ExplateFunction function(EntityType<?> type, String kind, ExplateUseCaseDefinition definition) {
+        CmdResolver instructionCmdResolver = definition.instructionCmdResolver();
         ExplateFunction result = ExplateFunction.T.create();
         String name = kebab(type.getShortName());
         result.setName(name);
         result.setKind(kind);
         result.setEscapeSymbol(kind.equals("instruction") ? "%" : "$");
         result.setTypeSignature(type.getTypeSignature());
+        ExplateFunctionHelp help = definition.functionHelp().get(type.getTypeSignature());
+        if (help != null) {
+            result.setGuide(help.explanation());
+            result.setExampleTemplate(help.exampleTemplate());
+        }
         ModelOracle model = instructionCmdResolver.getModelOracle();
         if (model.findGmType(type.getTypeSignature()) != null) {
             result.setDescription(description(instructionCmdResolver.getMetaData().entityType(type)
@@ -198,11 +213,48 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         String source = request.getSource();
         if (source == null || source.length() > MAX_SOURCE_LENGTH)
             throw invalid("HTML template source must be present and at most " + MAX_SOURCE_LENGTH + " characters");
-        Maybe<Template<Object>> parsed = (Maybe) definition.templateFactory().withRootType(definition.inputType()).parse(source);
-        Template<Object> template = UnsatisfiedMaybeTunneling.getOrTunnel(parsed);
-        ExplateHtmlResult result = ExplateHtmlResult.T.create();
-        result.setGeneratedHtml(template.evaluateToString(definition.exampleInput().get()));
+        try {
+            Maybe<Template<Object>> parsed = (Maybe) definition.templateFactory().withRootType(definition.inputType()).parse(source);
+            if (parsed.isUnsatisfied())
+                throw new UnsatisfiedMaybeTunneling(parseFailure(parsed.whyUnsatisfied()).asMaybe());
+            Template<Object> template = UnsatisfiedMaybeTunneling.getOrTunnel(parsed);
+            ExplateHtmlResult result = ExplateHtmlResult.T.create();
+            result.setGeneratedHtml(template.evaluateToString(definition.exampleInput().get()));
+            return result;
+        } catch (UnsatisfiedMaybeTunneling e) {
+            throw e;
+        } catch (IllegalArgumentException e) {
+            throw invalid("Invalid template value or format: " + e.getMessage());
+        } catch (RuntimeException e) {
+            throw new UnsatisfiedMaybeTunneling(InternalError.createTraceback(
+                    InternalError.from(e, "Template evaluation failed"), "Template evaluation failed", logger::error).asMaybe());
+        }
+    }
+
+    private static ParseError parseFailure(Reason cause) {
+        ParseError result = ParseError.create(cause.getText());
+        for (Reason child : cause.getReasons()) {
+            if (child instanceof TemplateParseError templateError) {
+                ExplateTemplateParseError projected = ExplateTemplateParseError.T.create();
+                projected.setText(explain(templateError));
+                if (templateError.getRange() != null) {
+                    projected.setStartOffset(templateError.getRange().getStart().getOffset());
+                    projected.setEndOffset(templateError.getRange().getEnd().getOffset());
+                }
+                projected.setFragment(templateError.getFragment());
+                result.getReasons().add(projected);
+            } else {
+                result.getReasons().add(ParseError.create(explain(child)));
+            }
+        }
         return result;
+    }
+
+    private static String explain(Reason reason) {
+        String base = reason.getText() == null ? "Invalid template" : reason.getText();
+        String details = reason.getReasons().stream().map(ExplateProcessor::explain)
+                .collect(Collectors.joining("; "));
+        return details.isEmpty() ? base : base + ": " + details;
     }
 
     private ExplateUseCaseDefinition requireCase(String id) {

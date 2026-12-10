@@ -16,6 +16,9 @@ public interface ExplateUseCase extends GenericEntity {
     String getDescription();
     void setDescription(String description);
 
+    java.util.List<ExplateLocalizedText> getTranslations();
+    void setTranslations(java.util.List<ExplateLocalizedText> translations);
+
     String getIcon();
     void setIcon(String icon);
 

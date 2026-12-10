@@ -8,11 +8,14 @@
     "typecheck": "tsc -b"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "6.20.4",
     "@codemirror/lang-html": "6.4.12",
     "@codemirror/language": "6.13.1",
+    "@codemirror/lint": "6.9.8",
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.3",
     "@dev.hiconic/explate_explate-api-model": "file:../explate-api-model/dist/npm",
+    "@dev.hiconic/gm_essential-reason-model": "2.0.37",
     "@dev.hiconic/gm_gm-core-api": "2.0.x",
     "@dev.hiconic/runtime": "3.0.176",
     "@dev.hiconic/tf.js_hc-js-api": "3.0.15",

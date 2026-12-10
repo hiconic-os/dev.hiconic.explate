@@ -2,6 +2,8 @@ package dev.hiconic.explate.demo.wire.space;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
 
 import com.braintribe.model.meta.GmMetaModel;
 import com.braintribe.model.processing.meta.cmd.CmdResolver;
@@ -11,6 +13,7 @@ import com.braintribe.wire.api.annotation.Import;
 import com.braintribe.wire.api.annotation.Managed;
 
 import dev.hiconic.explate.api.ExplateContract;
+import dev.hiconic.explate.api.ExplateFunctionHelp;
 import dev.hiconic.explate.api.ExplateUseCaseDefinition;
 import dev.hiconic.explate.demo.model.Address;
 import dev.hiconic.explate.demo.model.Customer;
@@ -19,6 +22,7 @@ import dev.hiconic.explate.demo.model.Order;
 import dev.hiconic.explate.demo.model.OrderLine;
 import dev.hiconic.explate.demo.model.OrderStatus;
 import dev.hiconic.explate.demo.processing.GreetingEvaluator;
+import dev.hiconic.explate.model.ExplateLocalizedText;
 import dev.hiconic.template.api.TemplateFactories;
 import dev.hiconic.template.model.core.TemplateNode;
 import hiconic.rx.module.api.wire.RxModuleContract;
@@ -41,7 +45,73 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                 "sample-order", "Sample order", "Explore a customer, nested address, line items and a demo greeting function.",
                 "receipt", Order.T, "html", factory, inputCmd, expertCmd,
                 this::exampleOrder,
-                "<article>\n  <h1>Order ${input.number}</h1>\n  <p>${(greeting input.customer.firstName)}</p>\n  <p>${input.customer.address.street}, ${input.customer.address.city}</p>\n  <ul>\n  %(for-each input.lines line)<li>${line.quantity} × ${line.product}</li>%(end)\n  </ul>\n</article>"));
+                "<article>\n  <h1>Order ${input.number}</h1>\n  <p>${(greeting input.customer.firstName)}</p>\n  <p>${input.customer.address.street}, ${input.customer.address.city}</p>\n  <ul>\n  %(for-each input.lines line)<li>${line.quantity} × ${line.product}</li>%(end)\n  </ul>\n</article>",
+                functionHelp("input.customer.firstName", "input.lines"), translations("sample-order")));
+        explate.registry().register(new ExplateUseCaseDefinition(
+                "customer-letter", "Customer letter", "Use the same model from the customer's perspective.",
+                "mail", Customer.T, "html", factory, inputCmd, expertCmd,
+                () -> exampleOrder().getCustomer(),
+                "<article>\n  <h1>${(greeting input.firstName)}</h1>\n  <p>${input.firstName} ${input.lastName}</p>\n  <p>${input.address.street}<br>${input.address.city}</p>\n</article>",
+                functionHelp("input.firstName", null), translations("customer-letter")));
+        explate.registry().register(new ExplateUseCaseDefinition(
+                "line-label", "Line label", "Explore a line item independently of the order.",
+                "tag", OrderLine.T, "html", factory, inputCmd, expertCmd,
+                () -> exampleOrder().getLines().get(0),
+                "<article>\n  <h1>${input.product}</h1>\n  <p>Quantity: ${input.quantity}</p>\n  <p>Unit price: ${input.unitPrice}</p>\n</article>",
+                functionHelp("input.product", null), translations("line-label")));
+    }
+
+    private List<ExplateLocalizedText> translations(String id) {
+        return switch (id) {
+            case "sample-order" -> List.of(
+                    tr("de", "Beispielbestellung", "Erkunde Kunde, Adresse, Positionen und eine Demo-Funktion."),
+                    tr("pt", "Pedido de exemplo", "Explore o cliente, a morada, os itens e uma função de demonstração."),
+                    tr("ru", "Пример заказа", "Изучите клиента, адрес, позиции и демонстрационную функцию."),
+                    tr("it", "Ordine di esempio", "Esplora cliente, indirizzo, righe e una funzione dimostrativa."),
+                    tr("fr", "Commande exemple", "Explorez le client, l’adresse, les lignes et une fonction de démonstration."),
+                    tr("sk", "Vzorová objednávka", "Preskúmajte zákazníka, adresu, položky a ukážkovú funkciu."),
+                    tr("es", "Pedido de ejemplo", "Explora el cliente, la dirección, las líneas y una función de demostración."));
+            case "customer-letter" -> List.of(
+                    tr("de", "Kundenbrief", "Nutze dasselbe Modell aus Sicht des Kunden."),
+                    tr("pt", "Carta ao cliente", "Use o mesmo modelo da perspetiva do cliente."),
+                    tr("ru", "Письмо клиенту", "Используйте ту же модель с точки зрения клиента."),
+                    tr("it", "Lettera al cliente", "Usa lo stesso modello dal punto di vista del cliente."),
+                    tr("fr", "Lettre au client", "Utilisez le même modèle du point de vue du client."),
+                    tr("sk", "List zákazníkovi", "Použite ten istý model z pohľadu zákazníka."),
+                    tr("es", "Carta al cliente", "Utiliza el mismo modelo desde la perspectiva del cliente."));
+            case "line-label" -> List.of(
+                    tr("de", "Positionsetikett", "Erkunde eine Bestellposition unabhängig von der Bestellung."),
+                    tr("pt", "Etiqueta de item", "Explore um item independentemente do pedido."),
+                    tr("ru", "Метка позиции", "Изучите позицию независимо от заказа."),
+                    tr("it", "Etichetta riga", "Esplora una riga indipendentemente dall’ordine."),
+                    tr("fr", "Étiquette de ligne", "Explorez une ligne indépendamment de la commande."),
+                    tr("sk", "Štítok položky", "Preskúmajte položku nezávisle od objednávky."),
+                    tr("es", "Etiqueta de línea", "Explora una línea independientemente del pedido."));
+            default -> List.of();
+        };
+    }
+
+    private ExplateLocalizedText tr(String language, String name, String description) {
+        ExplateLocalizedText text = ExplateLocalizedText.T.create();
+        text.setLanguage(language);
+        text.setName(name);
+        text.setDescription(description);
+        return text;
+    }
+
+    private Map<String, ExplateFunctionHelp> functionHelp(String namePath, String linesPath) {
+        Map<String, ExplateFunctionHelp> help = new HashMap<>();
+        help.put(Greeting.T.getTypeSignature(), new ExplateFunctionHelp(
+                "The demo module supplies this evaluator. It converts the given text into a greeting; it does not change the input.",
+                "<p>${(greeting " + namePath + ")}</p>"));
+        help.put(dev.hiconic.template.model.core.instr.ForEach.T.getTypeSignature(), new ExplateFunctionHelp(
+                "The iterable is evaluated once. Its elements are bound to the named variable inside the block. The variable is not available after end.",
+                linesPath == null ? null : "<ul>%(for-each " + linesPath + " line)<li>${line.product}</li>%(end)</ul>"));
+        help.put(dev.hiconic.template.model.core.vd.Add.T.getTypeSignature(), new ExplateFunctionHelp(
+                "Arithmetic addition returns a value. It does not mutate a collection.", "<p>${(add 2 3)}</p>"));
+        help.put(dev.hiconic.template.model.core.instr.Add.T.getTypeSignature(), new ExplateFunctionHelp(
+                "Collection mutation inserts a value into the target collection. This instruction does not render text directly.", null));
+        return help;
     }
 
     private GmMetaModel combinedExpertModel() {

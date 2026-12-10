@@ -6,5 +6,6 @@
   <dependencies>
     <dependency><groupId>com.braintribe.gm</groupId><artifactId>root-model</artifactId><version>${V.com.braintribe.gm}</version></dependency>
     <dependency><groupId>com.braintribe.gm</groupId><artifactId>service-api-model</artifactId><version>${V.com.braintribe.gm}</version></dependency>
+    <dependency><groupId>com.braintribe.gm</groupId><artifactId>essential-reason-model</artifactId><version>${V.com.braintribe.gm}</version></dependency>
   </dependencies>
 </project>

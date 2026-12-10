@@ -1,6 +1,25 @@
 import { EvaluateExplateHtml, GetExplateCatalog, GetExplateFunctions, GetExplateType,
   type ExplateCatalog, type ExplateFunctions, type ExplateHtmlResult, type ExplateType } from "@dev.hiconic/explate_explate-api-model";
 import { remote } from "@dev.hiconic/tf.js_hc-js-api";
+// Register the expected reason subtypes before decoding an unsatisfied response.
+import "@dev.hiconic/gm_essential-reason-model";
+
+export type ExplateDiagnostic = { from: number; to: number; message: string };
+export class ExplateRequestError extends Error {
+  constructor(message: string, readonly diagnostics: ExplateDiagnostic[]) { super(message); }
+}
+
+function collectDiagnostics(reason: any): ExplateDiagnostic[] {
+  const found: ExplateDiagnostic[] = [];
+  function visit(item: any) {
+    if (!item) return;
+    if (typeof item.startOffset === "number" && typeof item.endOffset === "number")
+      found.push({ from: item.startOffset, to: item.endOffset, message: item.text ?? "Template parse error" });
+    for (const child of item.reasons ?? []) visit(child);
+  }
+  visit(reason);
+  return found;
+}
 
 export class ExplateApi {
   private readonly evaluator;
@@ -25,7 +44,7 @@ export class ExplateApi {
     const result = await request.EvalAndGetReasoned(this.evaluator);
     if (result.isUnsatisfied()) {
       const reason = result.whyUnsatisfied();
-      throw new Error(reason?.Stringify?.() ?? reason?.asString?.() ?? String(reason));
+      throw new ExplateRequestError(reason?.Stringify?.() ?? reason?.asString?.() ?? String(reason), collectDiagnostics(reason));
     }
     return result.get() as T;
   }
