@@ -40,4 +40,16 @@ public interface ExplateUseCase extends GenericEntity {
     String getExampleInput();
     void setExampleInput(String exampleInput);
 
+    String getDefaultLocale();
+    void setDefaultLocale(String defaultLocale);
+
+    String getDefaultZoneId();
+    void setDefaultZoneId(String defaultZoneId);
+
+    String getDefaultDatePattern();
+    void setDefaultDatePattern(String defaultDatePattern);
+
+    String getDefaultNumberPattern();
+    void setDefaultNumberPattern(String defaultNumberPattern);
+
 }

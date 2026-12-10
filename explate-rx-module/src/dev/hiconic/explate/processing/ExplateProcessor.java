@@ -96,6 +96,11 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         result.setProjectionType(definition.projectionType());
         result.setExampleTemplate(definition.exampleTemplate());
         result.setExampleInput(new JsonStreamMarshaller().encode(definition.exampleInput().get()));
+        var defaults = definition.templateFactory().evaluationDefaults();
+        result.setDefaultLocale(defaults.getLocale());
+        result.setDefaultZoneId(defaults.getZoneId());
+        result.setDefaultDatePattern(defaults.getDatePattern());
+        result.setDefaultNumberPattern(defaults.getNumberPattern());
         return result;
     }
 
