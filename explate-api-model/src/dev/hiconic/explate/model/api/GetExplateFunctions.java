@@ -1,0 +1,18 @@
+package dev.hiconic.explate.model.api;
+
+import com.braintribe.model.generic.eval.EvalContext;
+import com.braintribe.model.generic.eval.Evaluator;
+import com.braintribe.model.generic.reflection.EntityType;
+import com.braintribe.model.generic.reflection.EntityTypes;
+import com.braintribe.model.service.api.ServiceRequest;
+import dev.hiconic.explate.model.ExplateFunctions;
+
+public interface GetExplateFunctions extends ExplateRequest {
+    EntityType<GetExplateFunctions> T = EntityTypes.T(GetExplateFunctions.class);
+
+    String getUseCaseId();
+    void setUseCaseId(String useCaseId);
+
+    @Override
+    EvalContext<ExplateFunctions> eval(Evaluator<ServiceRequest> evaluator);
+}

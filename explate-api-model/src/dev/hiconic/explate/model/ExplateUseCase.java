@@ -1,0 +1,40 @@
+package dev.hiconic.explate.model;
+
+import com.braintribe.model.generic.GenericEntity;
+import com.braintribe.model.generic.reflection.EntityType;
+import com.braintribe.model.generic.reflection.EntityTypes;
+
+public interface ExplateUseCase extends GenericEntity {
+    EntityType<ExplateUseCase> T = EntityTypes.T(ExplateUseCase.class);
+
+    String getUseCaseId();
+    void setUseCaseId(String useCaseId);
+
+    String getName();
+    void setName(String name);
+
+    String getDescription();
+    void setDescription(String description);
+
+    String getIcon();
+    void setIcon(String icon);
+
+    String getInputModel();
+    void setInputModel(String inputModel);
+
+    String getInputType();
+    void setInputType(String inputType);
+
+    String getInstructionModel();
+    void setInstructionModel(String instructionModel);
+
+    String getProjectionType();
+    void setProjectionType(String projectionType);
+
+    String getExampleTemplate();
+    void setExampleTemplate(String exampleTemplate);
+
+    String getExampleInput();
+    void setExampleInput(String exampleInput);
+
+}

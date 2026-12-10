@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<projectDescription>
+	<name>explate-module-api - dev.hiconic.explate</name>
+	<buildSpec>
+		<buildCommand><name>com.braintribe.devrock.arb.builder.ArtifactReflectionBuilder</name><arguments/></buildCommand>
+		<buildCommand><name>org.eclipse.jdt.core.javabuilder</name><arguments/></buildCommand>
+
+	</buildSpec>
+	<natures>
+		<nature>org.eclipse.jdt.core.javanature</nature>
+
+	</natures>
+</projectDescription>

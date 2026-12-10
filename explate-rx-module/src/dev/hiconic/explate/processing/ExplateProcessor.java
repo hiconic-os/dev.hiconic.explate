@@ -1,0 +1,229 @@
+package dev.hiconic.explate.processing;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.stream.Collectors;
+
+import com.braintribe.codec.marshaller.json.JsonStreamMarshaller;
+import com.braintribe.gm.model.reason.Maybe;
+import com.braintribe.gm.model.reason.Reasons;
+import com.braintribe.gm.model.reason.UnsatisfiedMaybeTunneling;
+import com.braintribe.gm.model.reason.essential.InvalidArgument;
+import com.braintribe.gm.model.reason.essential.NotFound;
+import com.braintribe.model.generic.GMF;
+import com.braintribe.model.generic.reflection.CollectionType;
+import com.braintribe.model.generic.reflection.EntityType;
+import com.braintribe.model.generic.reflection.EnumType;
+import com.braintribe.model.generic.reflection.GenericModelType;
+import com.braintribe.model.generic.reflection.MapType;
+import com.braintribe.model.generic.annotation.meta.PositionalArguments;
+import com.braintribe.model.meta.data.prompt.Description;
+import com.braintribe.model.processing.meta.cmd.CmdResolver;
+import com.braintribe.model.processing.meta.oracle.EntityTypeOracle;
+import com.braintribe.model.processing.meta.oracle.EnumTypeOracle;
+import com.braintribe.model.processing.meta.oracle.ModelOracle;
+import com.braintribe.model.processing.service.api.ServiceRequestContext;
+import com.braintribe.model.processing.service.impl.AbstractDispatchingServiceProcessor;
+import com.braintribe.model.processing.service.impl.DispatchConfiguration;
+
+import dev.hiconic.explate.api.ExplateRegistry;
+import dev.hiconic.explate.api.ExplateUseCaseDefinition;
+import dev.hiconic.explate.model.ExplateCatalog;
+import dev.hiconic.explate.model.ExplateEnumConstant;
+import dev.hiconic.explate.model.ExplateFunction;
+import dev.hiconic.explate.model.ExplateFunctions;
+import dev.hiconic.explate.model.ExplateHtmlResult;
+import dev.hiconic.explate.model.ExplateProperty;
+import dev.hiconic.explate.model.ExplateType;
+import dev.hiconic.explate.model.ExplateUseCase;
+import dev.hiconic.explate.model.api.EvaluateExplateHtml;
+import dev.hiconic.explate.model.api.ExplateRequest;
+import dev.hiconic.explate.model.api.GetExplateCatalog;
+import dev.hiconic.explate.model.api.GetExplateFunctions;
+import dev.hiconic.explate.model.api.GetExplateType;
+import dev.hiconic.template.api.Template;
+import dev.hiconic.template.model.core.TemplateNode;
+import dev.hiconic.template.model.core.instr.BlockInstructionNode;
+import dev.hiconic.template.model.core.instr.InstructionNode;
+
+/** Projects the registered, effective template configuration into a browsable catalog. */
+public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<ExplateRequest, Object> {
+    private static final int MAX_SOURCE_LENGTH = 100_000;
+    private final ExplateRegistry registry;
+
+    public ExplateProcessor(ExplateRegistry registry) {
+        this.registry = registry;
+    }
+
+    @Override
+    protected void configureDispatching(DispatchConfiguration<ExplateRequest, Object> dispatching) {
+        dispatching.register(GetExplateCatalog.T, this::catalog);
+        dispatching.register(GetExplateType.T, this::type);
+        dispatching.register(GetExplateFunctions.T, this::functions);
+        dispatching.register(EvaluateExplateHtml.T, this::evaluate);
+    }
+
+    private ExplateCatalog catalog(ServiceRequestContext context, GetExplateCatalog request) {
+        ExplateCatalog catalog = ExplateCatalog.T.create();
+        catalog.setUseCases(registry.all().stream().map(this::summarize).toList());
+        catalog.setDocuments(List.of());
+        return catalog;
+    }
+
+    private ExplateUseCase summarize(ExplateUseCaseDefinition definition) {
+        ExplateUseCase result = ExplateUseCase.T.create();
+        result.setUseCaseId(definition.id());
+        result.setName(definition.name());
+        result.setDescription(definition.description());
+        result.setIcon(definition.icon());
+        result.setInputModel(definition.inputCmdResolver().getModelOracle().getGmMetaModel().getName());
+        result.setInputType(definition.inputType().getTypeSignature());
+        result.setInstructionModel(definition.instructionCmdResolver().getModelOracle().getGmMetaModel().getName());
+        result.setProjectionType(definition.projectionType());
+        result.setExampleTemplate(definition.exampleTemplate());
+        result.setExampleInput(new JsonStreamMarshaller().encode(definition.exampleInput().get()));
+        return result;
+    }
+
+    private ExplateType type(ServiceRequestContext context, GetExplateType request) {
+        ExplateUseCaseDefinition definition = requireCase(request.getUseCaseId());
+        String signature = request.getTypeSignature();
+        ModelOracle oracle = definition.inputCmdResolver().getModelOracle();
+        if (signature == null || oracle.findGmType(signature) == null)
+            throw notFound("Type is not part of this use case input model: " + signature);
+        GenericModelType reflected = GMF.getTypeReflection().findType(signature);
+        if (reflected == null)
+            throw notFound("Unknown reflected type: " + signature);
+
+        ExplateType result = ExplateType.T.create();
+        result.setSignature(signature);
+        result.setName(signature.substring(signature.lastIndexOf('.') + 1));
+        result.setKind(reflected instanceof EntityType<?> ? "entity" : reflected instanceof EnumType<?> ? "enum" :
+                reflected instanceof CollectionType ? "collection" : "scalar");
+        result.setProperties(List.of());
+        result.setEnumConstants(List.of());
+
+        if (reflected instanceof EntityType<?> entity) {
+            EntityTypeOracle typeOracle = oracle.findEntityTypeOracle(signature);
+            CmdResolver cmd = definition.inputCmdResolver();
+            result.setDescription(description(cmd.getMetaData().entityType(entity).meta(Description.T).exclusive()));
+            result.setProperties(typeOracle.getProperties().asPropertyOracles()
+                    .filter(property -> !List.of("id", "globalId", "partition").contains(property.getName()))
+                    .map(property -> {
+                        ExplateProperty p = ExplateProperty.T.create();
+                        p.setName(property.getName());
+                        p.setTypeSignature(property.asGmProperty().getType().getTypeSignature());
+                        p.setKind("property");
+                        p.setDescription(description(cmd.getMetaData().entityType(entity)
+                                .property(property.asGmProperty()).meta(Description.T).exclusive()));
+                        return p;
+                    }).sorted(Comparator.comparing(ExplateProperty::getName)).toList());
+        } else if (reflected instanceof EnumType<?> enumType) {
+            EnumTypeOracle typeOracle = oracle.findEnumTypeOracle(signature);
+            CmdResolver cmd = definition.inputCmdResolver();
+            result.setDescription(description(cmd.getMetaData().enumType(enumType).meta(Description.T).exclusive()));
+            result.setEnumConstants(typeOracle.getConstants().asGmEnumConstants().map(constant -> {
+                ExplateEnumConstant value = ExplateEnumConstant.T.create();
+                value.setName(constant.getName());
+                value.setDescription(description(cmd.getMetaData().enumConstant(constant).meta(Description.T).exclusive()));
+                return value;
+            }).toList());
+        } else if (reflected instanceof MapType map) {
+            result.setKeyType(map.getKeyType().getTypeSignature());
+            result.setValueType(map.getValueType().getTypeSignature());
+        } else if (reflected instanceof CollectionType collection) {
+            result.setElementType(collection.getCollectionElementType().getTypeSignature());
+        }
+        return result;
+    }
+
+    private ExplateFunctions functions(ServiceRequestContext context, GetExplateFunctions request) {
+        ExplateUseCaseDefinition definition = requireCase(request.getUseCaseId());
+        var experts = definition.templateFactory().withRootType(definition.inputType()).registry();
+        List<ExplateFunction> result = new ArrayList<>();
+
+        for (EntityType<?> descriptor : experts.valueDescriptorTypes())
+            result.add(function(descriptor, "value descriptor", definition.instructionCmdResolver()));
+
+        ModelOracle instructionOracle = definition.instructionCmdResolver().getModelOracle();
+        instructionOracle.getTypes().onlyEntities().asTypes().forEach(type -> {
+            if (type instanceof EntityType<?> entity && InstructionNode.T.isAssignableFrom(entity)
+                    && experts.findEvaluator(entity) != null)
+                result.add(function(entity, "instruction", definition.instructionCmdResolver()));
+        });
+        result.sort(Comparator.comparing(ExplateFunction::getName));
+        ExplateFunctions functions = ExplateFunctions.T.create();
+        functions.setFunctions(result);
+        return functions;
+    }
+
+    private ExplateFunction function(EntityType<?> type, String kind, CmdResolver instructionCmdResolver) {
+        ExplateFunction result = ExplateFunction.T.create();
+        String name = kebab(type.getShortName());
+        result.setName(name);
+        result.setKind(kind);
+        result.setEscapeSymbol(kind.equals("instruction") ? "%" : "$");
+        result.setTypeSignature(type.getTypeSignature());
+        ModelOracle model = instructionCmdResolver.getModelOracle();
+        if (model.findGmType(type.getTypeSignature()) != null) {
+            result.setDescription(description(instructionCmdResolver.getMetaData().entityType(type)
+                    .meta(Description.T).exclusive()));
+        }
+        PositionalArguments positional = type.getJavaType().getAnnotation(PositionalArguments.class);
+        String arguments = positional == null ? "" : java.util.Arrays.stream(positional.value())
+                .map(argument -> " <" + argument + ">").collect(Collectors.joining());
+        boolean block = BlockInstructionNode.T.isAssignableFrom(type);
+        result.setExampleSyntax(kind.equals("instruction")
+                ? "%(" + name + arguments + ")" + (block ? "…%(end)" : "")
+                : "${(" + name + arguments + ")}");
+        result.setArguments(type.getProperties().stream().filter(property -> property.getDeclaringType() == type)
+                .map(property -> {
+                    ExplateProperty argument = ExplateProperty.T.create();
+                    argument.setName(property.getName());
+                    argument.setTypeSignature(property.getType().getTypeSignature());
+                    argument.setKind("argument");
+                    if (model.findGmType(type.getTypeSignature()) != null)
+                        argument.setDescription(description(instructionCmdResolver.getMetaData().entityType(type)
+                                .property(property).meta(Description.T).exclusive()));
+                    return argument;
+                }).sorted(Comparator.comparing(ExplateProperty::getName)).toList());
+        return result;
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private ExplateHtmlResult evaluate(ServiceRequestContext context, EvaluateExplateHtml request) {
+        ExplateUseCaseDefinition definition = requireCase(request.getUseCaseId());
+        String source = request.getSource();
+        if (source == null || source.length() > MAX_SOURCE_LENGTH)
+            throw invalid("HTML template source must be present and at most " + MAX_SOURCE_LENGTH + " characters");
+        Maybe<Template<Object>> parsed = (Maybe) definition.templateFactory().withRootType(definition.inputType()).parse(source);
+        Template<Object> template = UnsatisfiedMaybeTunneling.getOrTunnel(parsed);
+        ExplateHtmlResult result = ExplateHtmlResult.T.create();
+        result.setGeneratedHtml(template.evaluateToString(definition.exampleInput().get()));
+        return result;
+    }
+
+    private ExplateUseCaseDefinition requireCase(String id) {
+        ExplateUseCaseDefinition definition = id == null ? null : registry.find(id);
+        if (definition == null) throw notFound("Unknown Explate use case: " + id);
+        return definition;
+    }
+
+    private static UnsatisfiedMaybeTunneling notFound(String message) {
+        return new UnsatisfiedMaybeTunneling(Reasons.build(NotFound.T).text(message).toMaybe());
+    }
+
+    private static UnsatisfiedMaybeTunneling invalid(String message) {
+        return new UnsatisfiedMaybeTunneling(Reasons.build(InvalidArgument.T).text(message).toMaybe());
+    }
+
+    private static String description(Description metadata) {
+        return metadata == null || metadata.getDescription() == null ? null : metadata.getDescription().value();
+    }
+
+    private static String kebab(String name) {
+        return name.replaceAll("([a-z0-9])([A-Z])", "$1-$2").toLowerCase(Locale.ROOT);
+    }
+}
