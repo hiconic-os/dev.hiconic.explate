@@ -34,6 +34,9 @@ public interface ExplateUseCase extends GenericEntity {
     String getProjectionType();
     void setProjectionType(String projectionType);
 
+    boolean getDocumentPreviewAvailable();
+    void setDocumentPreviewAvailable(boolean documentPreviewAvailable);
+
     String getExampleTemplate();
     void setExampleTemplate(String exampleTemplate);
 

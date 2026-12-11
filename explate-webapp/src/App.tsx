@@ -1,16 +1,30 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
-import { BookOpen, Boxes, Braces, CalendarDays, ChevronRight, CircleDot, Code2, Copy, FileCode2, Hash, ListTree, Moon, Play, RotateCcw, Search, Sparkles, Sun, Tags, Type as TypeIcon, X } from "lucide-solid";
+import { BookOpen, Boxes, Braces, CalendarDays, ChevronRight, CircleDot, Code2, Copy, Download, FileCode2, FileText, Hash, ListOrdered, ListTree, Moon, Play, RotateCcw, Search, Sparkles, Sun, Tags, Type as TypeIcon, Upload, X } from "lucide-solid";
 import type { ExplateEnumConstant, ExplateFunction, ExplateLocalizedText, ExplateProperty, ExplateType, ExplateUseCase } from "@dev.hiconic/explate_explate-api-model";
 import { connect, ExplateRequestError, type ExplateApi, type ExplateDiagnostic } from "./api";
 import { SourceEditor } from "./SourceEditor";
 import { detectLanguage, languages, translate, type Language } from "./i18n";
 
-type Crumb = { label: string; signature: string; path?: string };
-type View = { kind: "play" | "type" | "model" | "functions" | "function" | "guide" | "defaults"; title: string; signature?: string; path?: string; trail?: Crumb[]; property?: ExplateProperty };
+type Crumb = { label: string; signature: string; path?: string; property?: ExplateProperty };
+type View = { kind: "play" | "document" | "type" | "model" | "functions" | "function" | "guide" | "defaults"; title: string; signature?: string; path?: string; trail?: Crumb[]; property?: ExplateProperty };
 const list = <T,>(value: Iterable<T> | null | undefined): T[] => value ? Array.from(value) : [];
 const shortType = (signature: string) => signature.replace(/(?:[\w$]+\.)+([\w$]+)/g, "$1");
 const typePackage = (signature: string) => signature.includes(".") ? signature.slice(0, signature.lastIndexOf(".") + 1) : "";
 const targetType = (signature: string) => signature.match(/<([^,>]+)/)?.[1] ?? signature;
+function genericParts(signature: string): { container: string; arguments_: string[] } | undefined {
+  const start = signature.indexOf("<");
+  if (start < 0 || !signature.endsWith(">")) return;
+  const inner = signature.slice(start + 1, -1);
+  const arguments_: string[] = [];
+  let depth = 0, from = 0;
+  for (let index = 0; index < inner.length; index++) {
+    if (inner[index] === "<") depth++;
+    else if (inner[index] === ">") depth--;
+    else if (inner[index] === "," && depth === 0) { arguments_.push(inner.slice(from, index).trim()); from = index + 1; }
+  }
+  arguments_.push(inner.slice(from).trim());
+  return { container: shortType(signature.slice(0, start)), arguments_ };
+}
 const timeout = <T,>(promise: Promise<T>, ms: number, message: string): Promise<T> => new Promise((resolve, reject) => {
   const timer = window.setTimeout(() => reject(new Error(message)), ms);
   promise.then(value => { clearTimeout(timer); resolve(value); }, reason => { clearTimeout(timer); reject(reason); });
@@ -18,6 +32,7 @@ const timeout = <T,>(promise: Promise<T>, ms: number, message: string): Promise<
 
 export function App() {
   let previewFrame: HTMLIFrameElement | undefined;
+  let validationTimer: number | undefined;
   const [api, setApi] = createSignal<ExplateApi>();
   const [cases, setCases] = createSignal<ExplateUseCase[]>([]);
   const [selected, setSelected] = createSignal<ExplateUseCase>();
@@ -25,6 +40,9 @@ export function App() {
   const [active, setActive] = createSignal(0);
   const [source, setSource] = createSignal("");
   const [html, setHtml] = createSignal("");
+  const [docxBase64, setDocxBase64] = createSignal("");
+  const [docxName, setDocxName] = createSignal("");
+  const [pdfUrl, setPdfUrl] = createSignal("");
   const [type, setType] = createSignal<ExplateType>();
   const [functions, setFunctions] = createSignal<ExplateFunction[]>([]);
   const [filter, setFilter] = createSignal("");
@@ -34,13 +52,19 @@ export function App() {
   const [phase, setPhase] = createSignal("Connecting to demo…");
   const [sidebarWidth, setSidebarWidth] = createSignal(260);
   const [sourcePercent, setSourcePercent] = createSignal(50);
-  const [propertyNameWidth, setPropertyNameWidth] = createSignal(300);
-  const [propertyTypeWidth, setPropertyTypeWidth] = createSignal(230);
+  const [propertyNameWidth, setPropertyNameWidth] = createSignal(0);
+  const [propertyTypeWidth, setPropertyTypeWidth] = createSignal(0);
+  const [propertyDescriptionWidth, setPropertyDescriptionWidth] = createSignal(340);
+  const [propertyPanelWidth, setPropertyPanelWidth] = createSignal(390);
+  const [propertyFilter, setPropertyFilter] = createSignal("");
   const [language, setLanguage] = createSignal<Language>(detectLanguage());
   const [theme, setTheme] = createSignal<"dark" | "light">(localStorage.getItem("explate.theme") === "light" ? "light" : "dark");
   const [functionKind, setFunctionKind] = createSignal<"all" | "function" | "instruction">("all");
+  const [functionCategoryFilter, setFunctionCategoryFilter] = createSignal("all");
+  const [modelFilter, setModelFilter] = createSignal("");
   const [modelTypes, setModelTypes] = createSignal<ExplateType[]>([]);
   const caseStates = new Map<string, { views: View[]; active: number; source: string; html: string }>();
+  const editorTypeCache = new Map<string, ExplateType>();
   const t = (key: string) => translate(language(), key);
   const translation = (useCase?: ExplateUseCase) => list<ExplateLocalizedText>(useCase?.translations)
     .find(item => item.language === language());
@@ -60,20 +84,29 @@ export function App() {
     const category = () => typeCategory(props.signature);
     return <span class={`type-glyph ${category()}`} aria-hidden="true">{
       category() === "collection" ? <ListTree size={13}/> : category() === "entity" ? <Boxes size={13}/> :
-      category() === "enum" ? <Tags size={12} strokeWidth={1.8}/> : category() === "number" ? <Hash size={13}/> :
+      category() === "enum" ? <ListOrdered size={14} strokeWidth={1.8}/> : category() === "number" ? <Hash size={13}/> :
       category() === "date" ? <CalendarDays size={13}/> : category() === "boolean" ? <CircleDot size={13}/> :
       category() === "text" ? <TypeIcon size={13}/> : <Code2 size={13}/>
     }</span>;
   }
-  function TypeName(props: { signature: string }) {
+  function TypeName(props: { signature: string; packageBelow?: boolean }) {
     const simple = () => shortType(props.signature);
-    return <span class="type-identity"><span class="type-package">{props.signature.includes("<") ? "" : typePackage(props.signature)}</span><strong>{simple()}</strong></span>;
+    return <span class={`type-identity ${props.packageBelow ? "package-below" : ""}`}><span class="type-package" title={typePackage(props.signature)}>{props.signature.includes("<") ? "" : typePackage(props.signature)}</span><strong>{simple()}</strong></span>;
+  }
+  function TypeHeading(props: { signature: string; large?: boolean }) {
+    return <div class={`type-heading ${props.large ? "large" : ""}`}><div class="type-heading-main"><TypeGlyph signature={props.signature}/><strong>{shortType(props.signature)}</strong></div><Show when={typePackage(props.signature)}><span class="type-heading-package" title={typePackage(props.signature)}>{typePackage(props.signature).slice(0, -1)}</span></Show></div>;
+  }
+  function TypeReference(props: { signature: string }) {
+    const generic = () => genericParts(props.signature);
+    return <span class="type-reference"><TypeGlyph signature={props.signature}/><Show when={generic()} fallback={<button class="type-link" onClick={() => open({ kind: "type", title: shortType(props.signature), signature: props.signature })}>{shortType(props.signature)}</button>}>
+      {parts => <><span>{parts().container.toLowerCase() === "map" ? t("mapFrom") : parts().container.toLowerCase() === "set" ? t("setOf") : parts().container.toLowerCase() === "list" ? t("listOf") : `${parts().container} ${t("of")}`}</span><TypeReference signature={parts().arguments_[0]}/><Show when={parts().arguments_.length === 2}><span>{t("mapTo")}</span><TypeReference signature={parts().arguments_[1]}/></Show></>}
+    </Show></span>;
   }
   const current = createMemo(() => views()[active()]);
   const activeFunction = createMemo(() => current()?.kind === "function" ? functions().find(item => item.typeSignature === current().signature) : undefined);
 
   onMount(() => { void initialize(); window.addEventListener("popstate", restoreRoute); });
-  onCleanup(() => window.removeEventListener("popstate", restoreRoute));
+  onCleanup(() => { window.removeEventListener("popstate", restoreRoute); if (validationTimer) clearTimeout(validationTimer); if (pdfUrl()) URL.revokeObjectURL(pdfUrl()); });
   createEffect(() => { html(); theme(); queueMicrotask(updatePreview); });
   function updatePreview() {
     const doc = previewFrame?.contentDocument;
@@ -106,13 +139,15 @@ export function App() {
     if (previous?.useCaseId === useCase.useCaseId) return;
     if (previous) caseStates.set(previous.useCaseId, { views: views(), active: active(), source: source(), html: html() });
     const saved = caseStates.get(useCase.useCaseId);
+    editorTypeCache.clear();
     setSelected(useCase); setSource(saved?.source ?? useCase.exampleTemplate ?? ""); setHtml(saved?.html ?? ""); setType(undefined); setFunctions([]); setModelTypes([]); setBusy(false);
-    setViews(saved?.views ?? [{ kind: "play", title: useCase.name }, { kind: "guide", title: "Guide" }]); setActive(saved?.active ?? 0); setError(""); setDiagnostics([]);
+    setDocxBase64(""); setDocxName(""); if (pdfUrl()) URL.revokeObjectURL(pdfUrl()); setPdfUrl("");
+    setViews(saved?.views ?? [{ kind: "type", title: "input", signature: useCase.inputType, path: "input", trail: [{ label: "input", signature: useCase.inputType, path: "input" }] }]); setActive(saved?.active ?? 0); setError(""); setDiagnostics([]);
     if (push) updateRoute();
     await loadFunctions(useCase);
     void loadModelTypes(useCase);
     if (current()?.kind === "type") void loadType(current().signature!);
-    if (!saved) await evaluate();
+    if (!saved) void loadType(useCase.inputType);
   }
 
   function updateRoute(replace = false) {
@@ -127,7 +162,7 @@ export function App() {
     if (view?.path) url.searchParams.set("path", view.path);
     const state = { caseId: chosen.useCaseId, view: view && { kind: view.kind, title: view.title,
       signature: view.signature, path: view.path, trail: view.trail,
-      property: view.property && { name: view.property.name, typeSignature: view.property.typeSignature,
+      property: view.property && { name: view.property.name, typeSignature: view.property.typeSignature, declaringType: view.property.declaringType,
         description: view.property.description, mandatory: view.property.mandatory,
         timeZoneless: view.property.timeZoneless, temporalType: view.property.temporalType } } };
     if (replace) history.replaceState(state, "", url);
@@ -156,12 +191,12 @@ export function App() {
     const trail: Crumb[] = [{ label: "input", signature, path: "input" }];
     let property: ExplateProperty | undefined;
     for (let index = 1; index < parts.length; index++) {
-      const owner = await api()!.type(useCaseId, signature);
+      const owner = await api()!.type(useCaseId, targetType(signature));
       if (selected()?.useCaseId !== useCaseId) return;
       property = list<ExplateProperty>(owner.properties).find(item => item.name === parts[index]);
       if (!property) return;
       signature = property.typeSignature;
-      trail.push({ label: parts[index], signature, path: parts.slice(0, index + 1).join(".") });
+      trail.push({ label: parts[index], signature, path: parts.slice(0, index + 1).join("."), property });
     }
     return { ...view, signature, trail, property };
   }
@@ -202,7 +237,7 @@ export function App() {
   }
 
   function open(view: View, push = true) {
-    const existing = views().findIndex(item => item.kind === view.kind && item.signature === view.signature && item.path === view.path && item.title === view.title);
+    const existing = views().findIndex(item => item.kind === view.kind && item.signature === view.signature && item.path === view.path);
     if (existing >= 0) setActive(existing);
     else { setViews(items => [...items, view]); setActive(views().length - 1); }
     if (view.kind === "type") void loadType(view.signature!);
@@ -221,10 +256,18 @@ export function App() {
     try { setType(await api()!.type(selected()!.useCaseId, signature)); }
     catch (caught) { fail(caught); }
   }
+  async function resolveEditorType(signature: string) {
+    const cached = editorTypeCache.get(signature);
+    if (cached) return cached;
+    if (!selected() || !api()) throw new Error("No use case selected");
+    const result = await api()!.type(selected()!.useCaseId, signature);
+    editorTypeCache.set(signature, result);
+    return result;
+  }
 
   function followProperty(property: ExplateProperty) {
     const path = current().kind === "type" && current().path ? `${current().path}.${property.name}` : undefined;
-    const trail = path ? [...(current().trail ?? []), { label: property.name, signature: property.typeSignature, path }] : undefined;
+    const trail = path ? [...(current().trail ?? []), { label: property.name, signature: property.typeSignature, path, property }] : undefined;
     replaceView({ kind: "type", title: property.name, signature: property.typeSignature, path, trail, property });
   }
 
@@ -235,12 +278,12 @@ export function App() {
     const trail: Crumb[] = [{ label: "input", signature, path: "input" }];
     let propertyDetails: ExplateProperty | undefined;
     for (let index = 1; index < parts.length; index++) {
-      const owner = modelTypes().find(item => item.signature === signature);
+      const owner = modelTypes().find(item => item.signature === targetType(signature));
       const property = list<ExplateProperty>(owner?.properties).find(item => item.name === parts[index]);
       if (!property) return;
       signature = property.typeSignature;
       propertyDetails = property;
-      trail.push({ label: parts[index], signature, path: parts.slice(0, index + 1).join(".") });
+      trail.push({ label: parts[index], signature, path: parts.slice(0, index + 1).join("."), property });
     }
     open({ kind: "type", title: parts.at(-1)!, signature, path, trail, property: propertyDetails });
   }
@@ -254,12 +297,56 @@ export function App() {
 
   async function evaluate() {
     if (!api() || !selected()) return;
+    if (validationTimer) clearTimeout(validationTimer);
     const useCaseId = selected()!.useCaseId;
     const template = source();
     setBusy(true); setError(""); setDiagnostics([]);
     try { const result = (await timeout(api()!.html(useCaseId, template), 20000, t("timeout"))).generatedHtml;
       if (selected()?.useCaseId === useCaseId) setHtml(result); }
     catch (caught) { if (selected()?.useCaseId === useCaseId) fail(caught); }
+    finally { if (selected()?.useCaseId === useCaseId) setBusy(false); }
+  }
+
+  function editSource(value: string) {
+    setSource(value); setError(""); setDiagnostics([]);
+    if (validationTimer) clearTimeout(validationTimer);
+    const useCaseId = selected()?.useCaseId;
+    if (!useCaseId || !api()) return;
+    validationTimer = window.setTimeout(async () => {
+      if (selected()?.useCaseId !== useCaseId || source() !== value) return;
+      try {
+        await api()!.validate(useCaseId, value);
+        if (selected()?.useCaseId === useCaseId && source() === value) setDiagnostics([]);
+      } catch (caught) {
+        if (selected()?.useCaseId === useCaseId && source() === value)
+          setDiagnostics(caught instanceof ExplateRequestError ? caught.diagnostics : []);
+      }
+    }, 750);
+  }
+
+  async function selectDocument(file?: File) {
+    if (!file) return;
+    setError("");
+    if (!file.name.toLowerCase().endsWith(".docx") || file.size > 5_000_000) { setError(t("invalidDocument")); return; }
+    const data = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error); reader.readAsDataURL(file);
+    });
+    setDocxBase64(data.slice(data.indexOf(",") + 1)); setDocxName(file.name);
+    if (pdfUrl()) URL.revokeObjectURL(pdfUrl()); setPdfUrl("");
+  }
+
+  async function evaluateDocument() {
+    if (!api() || !selected() || !docxBase64()) return;
+    const useCaseId = selected()!.useCaseId;
+    setBusy(true); setError("");
+    try {
+      const result = await timeout(api()!.document(useCaseId, docxBase64()), 30000, t("timeout"));
+      if (selected()?.useCaseId !== useCaseId) return;
+      const binary = atob(result.pdfBase64);
+      const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+      if (pdfUrl()) URL.revokeObjectURL(pdfUrl()); setPdfUrl(url);
+    } catch (caught) { if (selected()?.useCaseId === useCaseId) fail(caught); }
     finally { if (selected()?.useCaseId === useCaseId) setBusy(false); }
   }
 
@@ -291,14 +378,22 @@ export function App() {
     const width = grid.clientWidth;
     drag(event, distance => setSourcePercent(Math.min(75, Math.max(25, initial + distance / width * 100))));
   }
-  function resizeProperty(event: PointerEvent, column: "name" | "type") {
-    const initial = column === "name" ? propertyNameWidth() : propertyTypeWidth();
+  function resizeProperty(event: PointerEvent, column: "name" | "type" | "description") {
+    const measured = (event.currentTarget as HTMLElement).parentElement?.getBoundingClientRect().width ?? 0;
+    const initial = column === "name" ? propertyNameWidth() || measured : column === "type" ? propertyTypeWidth() || measured : propertyDescriptionWidth();
     drag(event, distance => {
-      const width = Math.min(650, Math.max(120, initial + distance));
+      const width = Math.min(700, Math.max(column === "description" ? 160 : 120, initial + distance));
       if (column === "name") setPropertyNameWidth(width);
-      else setPropertyTypeWidth(width);
+      else if (column === "type") setPropertyTypeWidth(width);
+      else setPropertyDescriptionWidth(width);
     });
   }
+  function resizePropertyPanel(event: PointerEvent) {
+    const initial = propertyPanelWidth();
+    drag(event, distance => setPropertyPanelWidth(Math.min(680, Math.max(270, initial + distance))));
+  }
+  const filteredProperties = createMemo(() => list<ExplateProperty>(type()?.properties).filter(item =>
+    `${item.name} ${item.typeSignature} ${item.description ?? ""}`.toLowerCase().includes(propertyFilter().toLowerCase())));
   const visibleFunctions = createMemo(() => functions().filter(item =>
     (functionKind() === "all" || item.kind === functionKind()) &&
     `${item.name} ${item.kind} ${item.description ?? ""}`.toLowerCase().includes(filter().toLowerCase())));
@@ -312,9 +407,11 @@ export function App() {
     if (/add|remove|clear|list|set|map|filter|sort|size/.test(name)) return "collections";
     return "other";
   };
-  const functionGroups = createMemo(() => ["arithmetic", "collections", "logic", "loops", "conditions", "comparisons", "other"]
-    .map(category => ({ category, items: visibleFunctions().filter(item => functionCategory(item) === category) }))
-    .filter(group => group.items.length));
+  const categories = ["arithmetic", "collections", "logic", "loops", "conditions", "comparisons", "other"];
+  const filteredFunctions = createMemo(() => visibleFunctions().filter(item =>
+    functionCategoryFilter() === "all" || functionCategory(item) === functionCategoryFilter()));
+  const filteredModelTypes = createMemo(() => modelTypes().filter(item =>
+    `${item.signature} ${item.description ?? ""}`.toLowerCase().includes(modelFilter().toLowerCase())));
 
   return <main>
     <header><div class="brand"><span class="brand-mark"><Braces size={22} strokeWidth={2.2}/></span><div><strong>Explate</strong><small>Modeled template guide</small></div></div>
@@ -326,47 +423,65 @@ export function App() {
     <Show when={error()}><div class="error"><strong>{t("error")}</strong><span>{error()}</span><button aria-label="Dismiss error" onClick={() => setError("")}><X size={17}/></button></div></Show>
     <section class="workspace">
       <aside style={`width:${sidebarWidth()}px`}><div class="eyebrow">{t("explore")}</div><h2>{selected() ? caseName(selected()) : phase()}</h2><p>{caseDescription(selected())}</p>
-        <div class="case-meta"><span>{t("inputModel")}</span><code title={selected()?.inputModel}>{selected()?.inputModel}</code><span>{t("inputType")}</span><code title={selected()?.inputType}>{shortType(selected()?.inputType ?? "")}</code><span>{t("projection")}</span><code>{selected()?.projectionType}</code></div>
+        <div class="case-meta"><span>{t("inputModel")}</span><code title={selected()?.inputModel}>{selected()?.inputModel}</code><span>{t("inputType")}</span><code title={selected()?.inputType}>{shortType(selected()?.inputType ?? "")}</code><span>{t("projection")}</span><code>{selected()?.projectionType}{selected()?.documentPreviewAvailable ? " · docx → pdf" : ""}</code></div>
         <button class="aside-action" onClick={() => { const signature = selected()?.inputType; if (signature) open({ kind: "type", title: "input", signature, path: "input", trail: [{ label: "input", signature, path: "input" }] }); }} disabled={!selected()}><ListTree size={17}/>{t("inputType")} <ChevronRight class="trailing" size={16}/></button>
         <button class="aside-action" onClick={() => open({ kind: "model", title: t("model") })} disabled={!selected()}><ListTree size={17}/>{t("model")} <span class="count trailing">{modelTypes().length}</span></button>
         <button class="aside-action" onClick={() => open({ kind: "functions", title: t("functions") })} disabled={!selected()}><Braces size={17}/>{t("functions")} <span class="count trailing">{functions().length}</span></button>
+        <button class="aside-action" onClick={() => open({ kind: "play", title: t("try") })} disabled={!selected()}><Play size={17}/>{t("try")}</button>
         <button class="aside-action" onClick={() => open({ kind: "defaults", title: t("defaults") })} disabled={!selected()}><Tags size={17}/>{t("defaults")}</button>
+        <Show when={selected()?.documentPreviewAvailable}><button class="aside-action" onClick={() => open({ kind: "document", title: t("wordPreview") })}><FileText size={17}/>{t("wordPreview")}</button></Show>
       </aside>
       <div class="splitter sidebar-splitter" role="separator" aria-label="Resize navigation" aria-orientation="vertical" onPointerDown={resizeSidebar}/>
       <section class="content">
-        <div class="tabs"><For each={views()}>{(view, index) => <div class={`tab ${active() === index() ? "active" : ""}`}><button onClick={() => { setActive(index()); if (view.kind === "type") void loadType(view.signature!); updateRoute(); }}>{view.kind === "play" ? <Sparkles size={15}/> : view.kind === "type" || view.kind === "model" ? <ListTree size={15}/> : view.kind === "functions" || view.kind === "function" ? <Braces size={15}/> : <BookOpen size={15}/>}<span>{view.kind === "play" ? caseName(selected()) : view.kind === "guide" ? t("guide") : view.kind === "model" ? t("model") : view.kind === "functions" ? t("functions") : view.kind === "defaults" ? t("defaults") : view.title}</span></button><Show when={index() > 0}><button class="tab-close" aria-label={`Close ${view.title}`} onClick={() => close(index())}><X size={13}/></button></Show></div>}</For></div>
+        <div class="tabs"><For each={views()}>{(view, index) => <div class={`tab ${active() === index() ? "active" : ""}`}><button onClick={() => { setActive(index()); if (view.kind === "type") void loadType(view.signature!); updateRoute(); }}>{view.kind === "play" ? <Sparkles size={15}/> : view.kind === "document" ? <FileText size={15}/> : view.kind === "type" || view.kind === "model" ? <ListTree size={15}/> : view.kind === "functions" || view.kind === "function" ? <Braces size={15}/> : <BookOpen size={15}/>}<span>{view.kind === "play" ? t("try") : view.kind === "guide" ? t("guide") : view.kind === "model" ? t("model") : view.kind === "functions" ? t("functions") : view.kind === "defaults" ? t("defaults") : view.kind === "type" && view.path === "input" ? t("inputType") : view.title}</span></button><Show when={index() > 0}><button class="tab-close" aria-label={`Close ${view.title}`} onClick={() => close(index())}><X size={13}/></button></Show></div>}</For></div>
+        <Show when={current()?.kind === "document"}><div class="detail document-preview"><div class="eyebrow">{t("wordPreview")}</div><h2>{t("wordPreview")}</h2><p>{t("wordHelp")}</p><div class="document-controls"><label class="subtle icon-button upload-label"><Upload size={16}/>{docxName() || t("chooseDocx")}<input type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={event => void selectDocument(event.currentTarget.files?.[0])}/></label><button class="primary icon-button" disabled={!docxBase64() || busy()} onClick={() => void evaluateDocument()}><Play size={16}/>{busy() ? t("evaluating") : t("evaluate")}</button><Show when={pdfUrl()}><a class="subtle icon-button download-link" href={pdfUrl()} download={docxName().replace(/\.docx$/i, ".pdf")}><Download size={16}/>{t("downloadPdf")}</a></Show></div><Show when={pdfUrl()} fallback={<div class="document-empty"><FileText size={32}/><span>{t("wordEmpty")}</span></div>}><iframe class="pdf-preview" title={t("wordPreview")} src={pdfUrl()}/></Show></div></Show>
         <Show when={current()?.kind === "play"}><div class="play">
           <div class="pane-head"><div><div class="eyebrow">{t("playground")}</div><h2>{t("try")}</h2></div><div class="pane-actions"><button class="subtle icon-button" title={t("reset")} onClick={() => { setSource(selected()?.exampleTemplate ?? ""); setError(""); }}><RotateCcw size={16}/>{t("reset")}</button><button class="primary icon-button" disabled={busy()} onClick={() => void evaluate()}><Play size={16} fill="currentColor"/>{busy() ? t("evaluating") : t("evaluate")}</button></div></div>
-          <div class="play-grid" style={`grid-template-columns:${sourcePercent()}% 10px minmax(0, 1fr)`}><section class="pane"><h3><FileCode2 size={15}/>{t("source")}</h3><SourceEditor value={source()} onChange={value => { setSource(value); setError(""); setDiagnostics([]); }} theme={theme()} error={error()} diagnostics={diagnostics()} rootType={selected()?.inputType} modelTypes={modelTypes()} functions={functions()} onJump={jumpToPath}/></section>
+          <div class="play-grid" style={`grid-template-columns:${sourcePercent()}% 10px minmax(0, 1fr)`}><section class="pane"><h3><FileCode2 size={15}/>{t("source")}</h3><SourceEditor value={source()} onChange={editSource} theme={theme()} error={error()} diagnostics={diagnostics()} rootType={selected()?.inputType} modelTypes={modelTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath}/></section>
             <div class="splitter play-splitter" role="separator" aria-label="Resize template and preview" aria-orientation="vertical" onPointerDown={resizePlay}/>
             <section class="pane result"><h3><Sparkles size={15}/>{t("result")}</h3><iframe ref={element => previewFrame = element} onLoad={updatePreview} title={t("result")} sandbox="allow-same-origin" srcdoc={'<!doctype html><html><head><meta charset="utf-8"><style>html{font:15px/1.6 system-ui,sans-serif;background:#172332;color:#e9edf4}html[data-theme=light]{color-scheme:light;background:#f8f6f0;color:#273545}body{margin:24px}a{color:#8bd4df}html[data-theme=light] a{color:#116b79}table{border-collapse:collapse}td,th{border:1px solid currentColor;padding:.4em}</style></head><body></body></html>'}/></section></div>
           <details class="html-source"><summary><Code2 size={15}/>{t("generated")}</summary><pre>{html()}</pre></details>
+          <details class="html-source example-input"><summary><Boxes size={15}/>{t("exampleInput")}</summary><pre>{(() => { try { return JSON.stringify(JSON.parse(selected()?.exampleInput ?? "{}"), null, 2); } catch { return selected()?.exampleInput ?? ""; } })()}</pre></details>
         </div></Show>
-        <Show when={current()?.kind === "model"}><div class="detail"><div class="eyebrow">{t("model")}</div><h2>{selected()?.inputModel}</h2><div class="model-type-list"><For each={modelTypes()}>{item => <button class={item.signature === selected()?.inputType ? "input-model-type" : ""} onClick={() => item.signature === selected()?.inputType ? open({ kind: "type", title: "input", signature: item.signature, path: "input", trail: [{ label: "input", signature: item.signature, path: "input" }] }) : open({ kind: "type", title: item.name, signature: item.signature })}><div class="model-type-title"><TypeGlyph signature={item.signature}/><TypeName signature={item.signature}/></div><Show when={item.signature === selected()?.inputType}><span class="input-type-tag">{t("inputType")}</span></Show><small>{item.description}</small></button>}</For></div></div></Show>
+        <Show when={current()?.kind === "model"}><div class="detail"><div class="eyebrow">{t("model")}</div><h2>{selected()?.inputModel}</h2><label class="search-wrap model-search"><Search size={16}/><input class="search" placeholder={t("filter")} value={modelFilter()} onInput={event => setModelFilter(event.currentTarget.value)}/></label><div class="model-type-list"><For each={filteredModelTypes()}>{item => <button class={item.signature === selected()?.inputType ? "input-model-type" : ""} onClick={() => item.signature === selected()?.inputType ? open({ kind: "type", title: "input", signature: item.signature, path: "input", trail: [{ label: "input", signature: item.signature, path: "input" }] }) : open({ kind: "type", title: item.name, signature: item.signature })}><TypeHeading signature={item.signature}/><Show when={item.signature === selected()?.inputType}><span class="input-type-tag">{t("inputType")}</span></Show><Show when={item.description}><small title={item.description ?? ""}>{item.description}</small></Show></button>}</For></div></div></Show>
         <Show when={current()?.kind === "type"}><div class="detail">
-          <Show when={current().trail?.length}><div class="path-badges"><For each={current().trail}>{(crumb, index) => <><Show when={index() > 0}><ChevronRight size={14}/></Show><button class={index() === (current().trail?.length ?? 0) - 1 ? "active" : ""} onClick={() => replaceView({ kind: "type", title: crumb.label, signature: crumb.signature, path: crumb.path, trail: current().trail?.slice(0, index() + 1), property: index() === (current().trail?.length ?? 0) - 1 ? current().property : undefined })}><small>{shortType(crumb.signature)}</small><strong>{crumb.label}</strong></button></>}</For></div></Show>
-          <div class={current().property ? "type-layout decorated" : "type-layout"}>
+          <Show when={current().trail?.length}><div class="path-badges"><For each={current().trail}>{(crumb, index) => <><Show when={index() > 0}><ChevronRight size={14}/></Show><button class={index() === (current().trail?.length ?? 0) - 1 ? "active" : ""} onClick={() => replaceView({ kind: "type", title: crumb.label, signature: crumb.signature, path: crumb.path, trail: current().trail?.slice(0, index() + 1), property: crumb.property })}><small>{shortType(crumb.signature)}</small><strong>{crumb.label}</strong></button></>}</For></div></Show>
+          <Show when={current().path}><div class="expression path-expression"><span>{t("path")}</span><code>{`\${${current().path}}`}</code><button class="icon-button" onClick={() => void navigator.clipboard.writeText(`\${${current().path}}`)}><Copy size={14}/>{t("copy")}</button></div></Show>
+          <div class={current().property ? "type-layout decorated" : "type-layout"} style={current().property ? `grid-template-columns:${propertyPanelWidth()}px 10px minmax(0, 1fr)` : undefined}>
             <Show when={current().property}><section class="property-descriptor">
               <div class="descriptor-caption">{t("property")}</div><h2>{current().property?.name}</h2>
-              <Show when={current().path}><div class="expression"><span>{t("path")}</span><code>{`\${${current().path}}`}</code><button class="icon-button" onClick={() => void navigator.clipboard.writeText(`\${${current().path}}`)}><Copy size={14}/>{t("copy")}</button></div></Show>
+              <Show when={current().property?.declaringType}><div class="declaring-type"><span>{t("declaringType")}</span><button class="type-link" onClick={() => open({ kind: "type", title: shortType(current().property!.declaringType), signature: current().property!.declaringType })}><TypeName signature={current().property!.declaringType}/></button></div></Show>
               <p>{current().property?.description}</p>
               <div class="metadata-list"><Show when={current().property?.mandatory}><span>{t("mandatory")}</span></Show><Show when={current().property?.temporalType}><span>{t("temporal")}: {current().property?.temporalType}</span></Show><Show when={current().property?.timeZoneless}><span>{t("timeZoneless")}</span></Show></div>
             </section></Show>
-            <section class="type-descriptor"><div class="descriptor-caption">{t("type")} · {type()?.kind}</div><h2><TypeGlyph signature={current().signature ?? ""}/><TypeName signature={current().signature ?? ""}/></h2>
-              <Show when={current().path && !current().property}><div class="expression"><span>{t("path")}</span><code>{`\${${current().path}}`}</code><button class="icon-button" onClick={() => void navigator.clipboard.writeText(`\${${current().path}}`)}><Copy size={14}/>{t("copy")}</button></div></Show>
+            <Show when={current().property}><div class="splitter property-splitter" role="separator" aria-label="Resize property details" aria-orientation="vertical" onPointerDown={resizePropertyPanel}/></Show>
+            <section class="type-descriptor"><div class="descriptor-caption">{current().property ? t("propertyType") : t("type")} · {type()?.kind}</div><TypeHeading signature={current().signature ?? ""} large/>
               <p>{type()?.description}</p>
-              <Show when={type()?.properties && list<ExplateProperty>(type()?.properties).length}><h3>{t("properties")}</h3><div class="property-table-wrap"><table class="property-table"><colgroup><col style={`width:${propertyNameWidth()}px`}/><col style={`width:${propertyTypeWidth()}px`}/><col/></colgroup><thead><tr><th>{t("property")}<span class="column-resizer" onPointerDown={event => resizeProperty(event, "name")}/></th><th>{t("type")}<span class="column-resizer" onPointerDown={event => resizeProperty(event, "type")}/></th><th>{t("description")}</th></tr></thead><tbody><For each={list<ExplateProperty>(type()?.properties)}>{property => <tr><td><button class="property-link" onClick={() => followProperty(property)}>{property.name}</button><Show when={property.mandatory || property.temporalType || property.timeZoneless}><span class="property-flags">{property.mandatory ? t("mandatory") : ""}{property.temporalType ? ` · ${property.temporalType}` : ""}{property.timeZoneless ? ` · ${t("timeZoneless")}` : ""}</span></Show></td><td><button class="type-link" title={property.typeSignature} onClick={() => open({ kind: "type", title: shortType(targetType(property.typeSignature)), signature: targetType(property.typeSignature) })}><TypeGlyph signature={property.typeSignature}/><span>{shortType(property.typeSignature)}</span></button></td><td>{property.description}</td></tr>}</For></tbody></table></div></Show>
-              <Show when={type()?.enumConstants && list<ExplateEnumConstant>(type()?.enumConstants).length}><h3>{t("values")}</h3><div class="property-list"><For each={list<ExplateEnumConstant>(type()?.enumConstants)}>{item => <div class="enum"><strong>{item.name}</strong><small>{item.description}</small></div>}</For></div></Show>
+              <Show when={type()?.properties && list<ExplateProperty>(type()?.properties).length}><div class="type-properties-head"><h3>{t("properties")}</h3><label class="search-wrap property-search"><Search size={15}/><input class="search" placeholder={t("filter")} value={propertyFilter()} onInput={event => setPropertyFilter(event.currentTarget.value)}/></label></div><div class="property-table-wrap"><table class="property-table model-property-table" style={`--description-width:${propertyDescriptionWidth()}px`}><colgroup><col style={propertyNameWidth() ? `width:${propertyNameWidth()}px` : undefined}/><col style={propertyTypeWidth() ? `width:${propertyTypeWidth()}px` : undefined}/><col/><col style={`width:${propertyDescriptionWidth()}px`}/></colgroup><thead><tr><th>{t("property")}<span class="column-resizer" onPointerDown={event => resizeProperty(event, "name")}/></th><th>{t("type")}<span class="column-resizer" onPointerDown={event => resizeProperty(event, "type")}/></th><th>{t("metadata")}</th><th>{t("description")}<span class="column-resizer" onPointerDown={event => resizeProperty(event, "description")}/></th></tr></thead><tbody><For each={filteredProperties()}>{property => <tr><td><button class="property-link" onClick={() => followProperty(property)}>{property.name}</button></td><td><TypeReference signature={property.typeSignature}/></td><td><div class="table-metadata"><Show when={property.mandatory}><span>{t("mandatory")}</span></Show><Show when={property.temporalType}><span>{property.temporalType}</span></Show><Show when={property.timeZoneless}><span>{t("timeZoneless")}</span></Show></div></td><td>{property.description}</td></tr>}</For></tbody></table></div></Show>
+              <Show when={type()?.enumConstants && list<ExplateEnumConstant>(type()?.enumConstants).length}><h3>{t("values")}</h3><div class="property-table-wrap enum-table-wrap"><table class="property-table enum-table"><thead><tr><th>{t("constant")}</th><th>{t("description")}</th></tr></thead><tbody><For each={list<ExplateEnumConstant>(type()?.enumConstants)}>{item => <tr><td><strong>{item.name}</strong></td><td>{item.description}</td></tr>}</For></tbody></table></div></Show>
               <Show when={type()?.elementType}><p>{t("collectionHint")}</p><button class="aside-action" onClick={() => open({ kind: "type", title: shortType(type()!.elementType), signature: type()!.elementType })}><ListTree size={16}/>{t("element")} <ChevronRight class="trailing" size={15}/></button></Show>
             </section>
           </div>
         </div></Show>
         <Show when={current()?.kind === "functions"}><div class="detail"><div class="eyebrow">{t("available")}</div><h2>{t("functions")} &amp; {t("instructions")}</h2><div class="filter-pills"><button class={functionKind() === "all" ? "selected" : ""} onClick={() => setFunctionKind("all")}>{t("all")}</button><button class={functionKind() === "function" ? "selected" : ""} onClick={() => setFunctionKind("function")}>{t("functions")}</button><button class={functionKind() === "instruction" ? "selected" : ""} onClick={() => setFunctionKind("instruction")}>{t("instructions")}</button></div><label class="search-wrap"><Search size={16}/><input class="search" placeholder={t("filter")} value={filter()} onInput={event => setFilter(event.currentTarget.value)}/></label>
-          <For each={functionGroups()}>{group => <section class="function-group"><h3>{t(group.category)}</h3><div class="function-list"><For each={group.items}>{item => <button class="function-card" onClick={() => open({ kind: "function", title: item.name, signature: item.typeSignature })}><div><span class="tag">{item.kind === "function" ? t("functions") : t("instructions")}</span><strong>{item.name}</strong></div><p>{item.description ?? item.guide}</p><code>{item.exampleSyntax}</code><Show when={list<ExplateProperty>(item.arguments_).length}><small>{t("arguments")}: {list<ExplateProperty>(item.arguments_).map(arg => arg.name).join(", ")}</small></Show></button>}</For></div></section>}</For>
+          <div class="filter-pills category-filters"><button class={functionCategoryFilter() === "all" ? "selected" : ""} onClick={() => setFunctionCategoryFilter("all")}>{t("all")}</button><For each={categories}>{category => <button class={functionCategoryFilter() === category ? "selected" : ""} onClick={() => setFunctionCategoryFilter(category)}>{t(category)}</button>}</For></div>
+          <div class="function-list"><For each={filteredFunctions()}>{item => <button class="function-card" onClick={() => open({ kind: "function", title: item.name, signature: item.typeSignature })}><div class="function-card-head"><strong>{item.name}</strong><span class="function-card-badges"><span class={`tag ${item.kind === "instruction" ? "instruction" : "function"}`}>{item.kind === "function" ? t("functions") : t("instructions")}</span><span class="function-category">{t(functionCategory(item))}</span></span></div><p>{item.description ?? item.guide}</p><code>{item.exampleSyntax}</code><Show when={list<ExplateProperty>(item.arguments_).length}><small>{t("arguments")}: {list<ExplateProperty>(item.arguments_).map(arg => arg.name).join(", ")}</small></Show></button>}</For></div>
         </div></Show>
-        <Show when={current()?.kind === "function"}><div class="detail"><div class="eyebrow">{activeFunction()?.kind === "instruction" ? t("instructions") : t("functions")} · {activeFunction()?.typeSignature}</div><h2>{activeFunction()?.name}</h2><Show when={activeFunction()?.description}><div class="function-explanation"><strong>{t("packaged")}</strong><p>{activeFunction()?.description}</p></div></Show><Show when={activeFunction()?.guide}><p>{activeFunction()?.guide}</p></Show><div class="expression"><span>{t("syntax")}</span><code>{activeFunction()?.exampleSyntax}</code><button class="icon-button" onClick={() => void navigator.clipboard.writeText(activeFunction()?.exampleSyntax ?? "")}><Copy size={14}/>{t("copy")}</button></div><Show when={activeFunction()?.exampleTemplate}><h3>{t("example")}</h3><pre class="function-example">{activeFunction()?.exampleTemplate}</pre><button class="subtle icon-button" onClick={() => { setSource(activeFunction()?.exampleTemplate ?? ""); setActive(0); }}><Play size={15}/>{t("try")}</button></Show><Show when={list<ExplateProperty>(activeFunction()?.arguments_).length}><h3>{t("arguments")}</h3><div class="property-table-wrap"><table class="property-table"><thead><tr><th>{t("property")}</th><th>{t("type")}</th><th>{t("description")}</th></tr></thead><tbody><For each={list<ExplateProperty>(activeFunction()?.arguments_)}>{argument => <tr><td><strong>{argument.name}</strong></td><td><span class="type-link"><TypeGlyph signature={argument.typeSignature}/><code>{shortType(argument.typeSignature)}</code></span></td><td>{argument.description}</td></tr>}</For></tbody></table></div></Show></div></Show>
+        <Show when={current()?.kind === "function"}><div class="detail"><div class="eyebrow">{activeFunction()?.kind === "instruction" ? t("instructions") : t("functions")} · {activeFunction()?.typeSignature}</div><h2>{activeFunction()?.name}</h2><Show when={activeFunction()?.description}><div class="function-explanation"><strong>{t("packaged")}</strong><p>{activeFunction()?.description}</p></div></Show><Show when={activeFunction()?.guide}><p>{activeFunction()?.guide}</p></Show><div class="expression"><span>{t("syntax")}</span><code>{activeFunction()?.exampleSyntax}</code><button class="icon-button" onClick={() => void navigator.clipboard.writeText(activeFunction()?.exampleSyntax ?? "")}><Copy size={14}/>{t("copy")}</button></div><Show when={activeFunction()?.exampleTemplate}><h3>{t("example")}</h3><pre class="function-example">{activeFunction()?.exampleTemplate}</pre><button class="subtle icon-button" onClick={() => { editSource(activeFunction()?.exampleTemplate ?? ""); open({ kind: "play", title: t("try") }); }}><Play size={15}/>{t("try")}</button></Show><Show when={list<ExplateProperty>(activeFunction()?.arguments_).length}><h3>{t("arguments")}</h3><div class="property-table-wrap"><table class="property-table"><thead><tr><th>{t("property")}</th><th>{t("type")}</th><th>{t("description")}</th></tr></thead><tbody><For each={list<ExplateProperty>(activeFunction()?.arguments_)}>{argument => <tr><td><strong>{argument.name}</strong></td><td><Show when={modelTypes().some(item => item.signature === targetType(argument.typeSignature))} fallback={<span class="type-link"><TypeGlyph signature={argument.typeSignature}/><code>{shortType(argument.typeSignature)}</code></span>}><button class="type-link" onClick={() => open({ kind: "type", title: shortType(targetType(argument.typeSignature)), signature: targetType(argument.typeSignature) })}><TypeGlyph signature={argument.typeSignature}/><code>{shortType(argument.typeSignature)}</code></button></Show></td><td>{argument.description}</td></tr>}</For></tbody></table></div></Show><Show when={activeFunction()?.kind === "function"}><p class="result-type-note">{t("dynamicResultType")}</p></Show></div></Show>
         <Show when={current()?.kind === "defaults"}><div class="detail guide"><h2>{t("defaults")}</h2><dl class="default-values"><dt>{t("locale")}</dt><dd>{selected()?.defaultLocale}</dd><dt>{t("zone")}</dt><dd>{selected()?.defaultZoneId}</dd><dt>{t("datePattern")}</dt><dd><code>{selected()?.defaultDatePattern}</code></dd><dt>{t("numberPattern")}</dt><dd><code>{selected()?.defaultNumberPattern || t("standardNumber")}</code></dd></dl></div></Show>
-        <Show when={current()?.kind === "guide"}><div class="detail guide"><div class="eyebrow">{t("guide")}</div><h2>{t("guideTitle")}</h2><p>{t("guideIntro")}</p><div class="guide-meta"><strong>{t("inputModel")}</strong><code>{selected()?.inputModel}</code><strong>{t("instructionModel")}</strong><code>{selected()?.instructionModel}</code><strong>{t("inputType")}</strong><code>{selected()?.inputType}</code></div><h3>{t("guideModel")}</h3><p>{t("guideModelText")}</p><h3>{t("guideExpressions")}</h3><p>{t("guideExpressionText")}</p><pre>{"${input.customer.firstName}\n${(greeting input.customer.firstName)}"}</pre><h3>{t("guideCollections")}</h3><p>{t("guideCollectionsText")}</p><h3>{t("guideInstructions")}</h3><p>{t("guideInstructionText")}</p><pre>{"%(for-each input.lines line)\n  <li>${line.product}</li>\n%(end)"}</pre><h3>{t("guideWhitespace")}</h3><p>{t("guideWhitespaceText")}</p><h3>{t("guideFunctions")}</h3><p>{t("guideFunctionText")}</p><h3>{t("guideFormats")}</h3><p>{t("guideFormatsText")}</p><h3>{t("guideErrors")}</h3><p>{t("guideErrorsText")}</p><pre>{"${(format-number input.total \"#,##0.00\")}"}</pre></div></Show>
+        <Show when={current()?.kind === "guide"}><div class="detail guide"><div class="eyebrow">{t("guide")}</div><h2>{t("guideTitle")}</h2><p>{t("guideIntro")}</p>
+          <nav class="guide-toc"><a href="#guide-overview">{t("guideOverview")}</a><a href="#guide-model">{t("guideModel")}</a><a href="#guide-escapes">{t("guideEscapes")}</a><a href="#guide-expressions">{t("guideExpressions")}</a><a href="#guide-instructions">{t("guideInstructions")}</a><a href="#guide-flow">{t("guideFlow")}</a><a href="#guide-collections">{t("guideCollections")}</a><a href="#guide-formats">{t("guideFormats")}</a><Show when={selected()?.documentPreviewAvailable}><a href="#guide-word">{t("wordPreview")}</a></Show><a href="#guide-errors">{t("guideErrors")}</a></nav>
+          <section id="guide-overview"><h3>{t("guideOverview")}</h3><p>{t("guideOverviewText")}</p><div class="guide-steps"><span>{t("inputType")}</span><ChevronRight size={16}/><span>Parse</span><ChevronRight size={16}/><span>{t("evaluate")}</span><ChevronRight size={16}/><span>{t("result")}</span></div></section>
+          <section id="guide-model"><h3>{t("guideModel")}</h3><p>{t("guideModelText")}</p><div class="guide-meta"><strong>{t("inputModel")}</strong><code>{selected()?.inputModel}</code><strong>{t("instructionModel")}</strong><code>{selected()?.instructionModel}</code><strong>{t("inputType")}</strong><code>{selected()?.inputType}</code></div><p>{t("guideModelDetail")}</p></section>
+          <section id="guide-escapes"><h3>{t("guideEscapes")}</h3><p>{t("guideEscapesText")}</p><pre>{"${input.customer.firstName}\n%(for-each input.lines line) ... %(end)\n#{a template comment}"}</pre></section>
+          <section id="guide-expressions"><h3>{t("guideExpressions")}</h3><p>{t("guideExpressionText")}</p><pre>{"${input.customer.firstName}\n${(greeting input.customer.firstName)}"}</pre><p>{t("guideExpressionDetail")}</p><h4>{t("guideScope")}</h4><p>{t("guideScopeText")}</p></section>
+          <section id="guide-instructions"><h3>{t("guideInstructions")}</h3><p>{t("guideInstructionText")}</p><pre>{"%(for-each input.lines line)\n  <li>${line.product}</li>\n%(end)"}</pre><p>{t("guideInstructionDetail")}</p><button class="subtle icon-button" onClick={() => open({ kind: "functions", title: t("functions") })}><Braces size={15}/>{t("functions")}</button></section>
+          <section id="guide-flow"><h3>{t("guideFlow")}</h3><p>{t("guideFlowText")}</p><pre>{"%(if input.active)\n  <p>${input.name}</p>\n%(else)\n  <p>Inactive</p>\n%(end)\n\n%(for-each-entry input.itemsById key: id value: item)\n  ${id}: ${item.name}\n%(empty)\n  no items\n%(end)"}</pre></section>
+          <section id="guide-collections"><h3>{t("guideCollections")}</h3><p>{t("guideCollectionsText")}</p><p>{t("guideCollectionDetail")}</p><h4>{t("guideWhitespace")}</h4><p>{t("guideWhitespaceText")}</p></section>
+          <section id="guide-formats"><h3>{t("guideFormats")}</h3><p>{t("guideFormatsText")}</p><p>{t("guideFormatDetail")}</p><p>{t("guideSafetyText")}</p><button class="subtle icon-button" onClick={() => open({ kind: "defaults", title: t("defaults") })}><Tags size={15}/>{t("defaults")}</button></section>
+          <Show when={selected()?.documentPreviewAvailable}><section id="guide-word"><h3>{t("wordPreview")}</h3><p>{t("guideWordDetail")}</p><pre>{"${input.salutation} ${input.lastName}"}</pre><p>{t("guideWordLayout")}</p><p>{t("guideWordDeep")}</p><button class="subtle icon-button" onClick={() => open({ kind: "document", title: t("wordPreview") })}><FileText size={15}/>{t("wordPreview")}</button></section></Show>
+          <section id="guide-errors"><h3>{t("guideErrors")}</h3><p>{t("guideErrorsText")}</p><pre>{"${(format-number input.total \"#,##0.00\")} "}</pre><p>{t("guideErrorDetail")}</p><h4>{t("guideValidate")}</h4><p>{t("guideValidateText")}</p></section>
+        </div></Show>
       </section>
     </section>
   </main>;

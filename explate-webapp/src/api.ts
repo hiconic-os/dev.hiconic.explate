@@ -1,5 +1,5 @@
-import { EvaluateExplateHtml, GetExplateCatalog, GetExplateFunctions, GetExplateType,
-  type ExplateCatalog, type ExplateFunctions, type ExplateHtmlResult, type ExplateType } from "@dev.hiconic/explate_explate-api-model";
+import { EvaluateExplateHtml, EvaluateExplateDocument, ValidateExplateHtml, GetExplateCatalog, GetExplateFunctions, GetExplateType,
+  type ExplateCatalog, type ExplateDocumentResult, type ExplateFunctions, type ExplateHtmlResult, type ExplateType } from "@dev.hiconic/explate_explate-api-model";
 import { remote } from "@dev.hiconic/tf.js_hc-js-api";
 // Register the expected reason subtypes before decoding an unsatisfied response.
 import "@dev.hiconic/gm_essential-reason-model";
@@ -39,6 +39,14 @@ export class ExplateApi {
   html(useCaseId: string, source: string) {
     const request = EvaluateExplateHtml.create(); request.useCaseId = useCaseId; request.source = source;
     return this.evaluate<ExplateHtmlResult>(request);
+  }
+  validate(useCaseId: string, source: string) {
+    const request = ValidateExplateHtml.create(); request.useCaseId = useCaseId; request.source = source;
+    return this.evaluate<boolean>(request);
+  }
+  document(useCaseId: string, docxBase64: string) {
+    const request = EvaluateExplateDocument.create(); request.useCaseId = useCaseId; request.docxBase64 = docxBase64;
+    return this.evaluate<ExplateDocumentResult>(request);
   }
   private async evaluate<T>(request: { EvalAndGetReasoned(evaluator: unknown): Promise<any> }): Promise<T> {
     const result = await request.EvalAndGetReasoned(this.evaluator);

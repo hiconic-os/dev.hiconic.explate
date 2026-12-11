@@ -1,6 +1,7 @@
 package dev.hiconic.explate.processing;
 
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -39,6 +40,7 @@ import dev.hiconic.explate.api.ExplateRegistry;
 import dev.hiconic.explate.api.ExplateFunctionHelp;
 import dev.hiconic.explate.api.ExplateUseCaseDefinition;
 import dev.hiconic.explate.model.ExplateCatalog;
+import dev.hiconic.explate.model.ExplateDocumentResult;
 import dev.hiconic.explate.model.ExplateEnumConstant;
 import dev.hiconic.explate.model.ExplateFunction;
 import dev.hiconic.explate.model.ExplateFunctions;
@@ -48,6 +50,8 @@ import dev.hiconic.explate.model.ExplateType;
 import dev.hiconic.explate.model.ExplateTemplateParseError;
 import dev.hiconic.explate.model.ExplateUseCase;
 import dev.hiconic.explate.model.api.EvaluateExplateHtml;
+import dev.hiconic.explate.model.api.ValidateExplateHtml;
+import dev.hiconic.explate.model.api.EvaluateExplateDocument;
 import dev.hiconic.explate.model.api.ExplateRequest;
 import dev.hiconic.explate.model.api.GetExplateCatalog;
 import dev.hiconic.explate.model.api.GetExplateFunctions;
@@ -62,6 +66,7 @@ import dev.hiconic.template.model.parse.TemplateParseError;
 public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<ExplateRequest, Object> {
     private static final Logger logger = Logger.getLogger(ExplateProcessor.class);
     private static final int MAX_SOURCE_LENGTH = 100_000;
+    private static final int MAX_DOCX_BYTES = 5_000_000;
     private final ExplateRegistry registry;
 
     public ExplateProcessor(ExplateRegistry registry) {
@@ -74,6 +79,8 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         dispatching.register(GetExplateType.T, this::type);
         dispatching.register(GetExplateFunctions.T, this::functions);
         dispatching.register(EvaluateExplateHtml.T, this::evaluate);
+        dispatching.register(ValidateExplateHtml.T, this::validate);
+        dispatching.register(EvaluateExplateDocument.T, this::evaluateDocument);
     }
 
     private ExplateCatalog catalog(ServiceRequestContext context, GetExplateCatalog request) {
@@ -94,6 +101,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         result.setInputType(definition.inputType().getTypeSignature());
         result.setInstructionModel(definition.instructionCmdResolver().getModelOracle().getGmMetaModel().getName());
         result.setProjectionType(definition.projectionType());
+        result.setDocumentPreviewAvailable(registry.documentProjection(definition.id()) != null);
         result.setExampleTemplate(definition.exampleTemplate());
         result.setExampleInput(new JsonStreamMarshaller().encode(definition.exampleInput().get()));
         var defaults = definition.templateFactory().evaluationDefaults();
@@ -131,6 +139,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
                     .map(property -> {
                         ExplateProperty p = ExplateProperty.T.create();
                         p.setName(property.getName());
+                        p.setDeclaringType(property.asGmProperty().getDeclaringType().getTypeSignature());
                         p.setTypeSignature(property.asGmProperty().getType().getTypeSignature());
                         p.setKind("property");
                         p.setDescription(description(cmd.getMetaData().entityType(entity)
@@ -211,6 +220,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
                 .map(property -> {
                     ExplateProperty argument = ExplateProperty.T.create();
                     argument.setName(property.getName());
+                    argument.setDeclaringType(property.getDeclaringType().getTypeSignature());
                     argument.setTypeSignature(property.getType().getTypeSignature());
                     argument.setKind("argument");
                     if (model.findGmType(type.getTypeSignature()) != null)
@@ -219,6 +229,25 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
                     return argument;
                 }).sorted(Comparator.comparing(ExplateProperty::getName)).toList());
         return result;
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private Boolean validate(ServiceRequestContext context, ValidateExplateHtml request) {
+        ExplateUseCaseDefinition definition = requireCase(request.getUseCaseId());
+        String source = request.getSource();
+        if (source == null || source.length() > MAX_SOURCE_LENGTH)
+            throw invalid("HTML template source must be present and at most " + MAX_SOURCE_LENGTH + " characters");
+        try {
+            Maybe<Template<Object>> parsed = (Maybe) definition.templateFactory().withRootType(definition.inputType()).parse(source);
+            if (parsed.isUnsatisfied())
+                throw new UnsatisfiedMaybeTunneling(parseFailure(parsed.whyUnsatisfied()).asMaybe());
+            return true;
+        } catch (UnsatisfiedMaybeTunneling e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new UnsatisfiedMaybeTunneling(InternalError.createTraceback(
+                    InternalError.from(e, "Template validation failed"), "Template validation failed", logger::error).asMaybe());
+        }
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
@@ -245,21 +274,48 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         }
     }
 
+    private ExplateDocumentResult evaluateDocument(ServiceRequestContext context, EvaluateExplateDocument request) {
+        ExplateUseCaseDefinition definition = requireCase(request.getUseCaseId());
+        var projection = registry.documentProjection(definition.id());
+        if (projection == null) throw invalid("This use case has no document projection: " + definition.id());
+        String encoded = request.getDocxBase64();
+        if (encoded == null || encoded.isBlank() || encoded.length() > ((MAX_DOCX_BYTES + 2) / 3) * 4 + 8)
+            throw invalid("DOCX source must be present and at most " + MAX_DOCX_BYTES + " bytes");
+        byte[] source;
+        try { source = Base64.getDecoder().decode(encoded); }
+        catch (IllegalArgumentException e) { throw invalid("DOCX source is not valid base64"); }
+        if (source.length > MAX_DOCX_BYTES || source.length < 4 || source[0] != 'P' || source[1] != 'K')
+            throw invalid("DOCX source must be a ZIP-based Word document smaller than " + MAX_DOCX_BYTES + " bytes");
+        try {
+            Maybe<byte[]> rendered = projection.renderPdf(source, definition.exampleInput().get());
+            if (rendered.isUnsatisfied()) throw new UnsatisfiedMaybeTunneling(parseFailure(rendered.whyUnsatisfied()).asMaybe());
+            ExplateDocumentResult result = ExplateDocumentResult.T.create();
+            result.setPdfBase64(Base64.getEncoder().encodeToString(rendered.get()));
+            return result;
+        } catch (UnsatisfiedMaybeTunneling e) {
+            throw e;
+        } catch (IllegalArgumentException e) {
+            throw invalid("Invalid Word template: " + e.getMessage());
+        } catch (Exception e) {
+            throw new UnsatisfiedMaybeTunneling(InternalError.createTraceback(
+                    InternalError.from(e, "Word template evaluation failed"), "Word template evaluation failed", logger::error).asMaybe());
+        }
+    }
+
     private static ParseError parseFailure(Reason cause) {
+        if (cause instanceof TemplateParseError templateError) {
+            ExplateTemplateParseError projected = ExplateTemplateParseError.T.create();
+            projected.setText(explain(templateError));
+            if (templateError.getRange() != null) {
+                projected.setStartOffset(templateError.getRange().getStart().getOffset());
+                projected.setEndOffset(templateError.getRange().getEnd().getOffset());
+            }
+            projected.setFragment(templateError.getFragment());
+            return projected;
+        }
         ParseError result = ParseError.create(cause.getText());
         for (Reason child : cause.getReasons()) {
-            if (child instanceof TemplateParseError templateError) {
-                ExplateTemplateParseError projected = ExplateTemplateParseError.T.create();
-                projected.setText(explain(templateError));
-                if (templateError.getRange() != null) {
-                    projected.setStartOffset(templateError.getRange().getStart().getOffset());
-                    projected.setEndOffset(templateError.getRange().getEnd().getOffset());
-                }
-                projected.setFragment(templateError.getFragment());
-                result.getReasons().add(projected);
-            } else {
-                result.getReasons().add(ParseError.create(explain(child)));
-            }
+            result.getReasons().add(parseFailure(child));
         }
         return result;
     }

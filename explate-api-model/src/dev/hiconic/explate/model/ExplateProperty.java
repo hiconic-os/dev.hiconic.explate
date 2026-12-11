@@ -13,6 +13,9 @@ public interface ExplateProperty extends GenericEntity {
     String getTypeSignature();
     void setTypeSignature(String typeSignature);
 
+    String getDeclaringType();
+    void setDeclaringType(String declaringType);
+
     String getKind();
     void setKind(String kind);
 
