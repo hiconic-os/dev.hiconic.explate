@@ -1,7 +1,9 @@
 <project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
   <parent><groupId>dev.hiconic.explate</groupId><artifactId>parent</artifactId><version>[1.0,1.1)</version></parent>
-  <artifactId>explate-web-rx-module</artifactId><version>1.0.1</version>
+  <artifactId>explate-web-rx-module</artifactId>
+  <name>Explate Web RX Module</name>
+  <version>1.0.1</version>
   <dependencies>
     <dependency><groupId>hiconic.platform.reflex</groupId><artifactId>reflex-module-api</artifactId><version>${V.hiconic.platform.reflex}</version></dependency>
     <dependency><groupId>hiconic.platform.reflex</groupId><artifactId>web-server-module-api</artifactId><version>${V.hiconic.platform.reflex}</version></dependency>

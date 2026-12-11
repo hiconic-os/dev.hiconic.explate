@@ -2,6 +2,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>dev.hiconic.explate</groupId>
   <artifactId>parent</artifactId>
+  <name>Explate Parent</name>
   <version>1.0.1</version>
   <packaging>pom</packaging>
   <properties>
