@@ -3,7 +3,7 @@
   <parent><groupId>dev.hiconic.explate</groupId><artifactId>parent</artifactId><version>[1.0,1.1)</version></parent>
   <artifactId>explate-demo-rx-module</artifactId>
   <name>Explate Demo RX Module</name>
-  <version>1.0.1</version>
+  <version>1.0.2</version>
   <dependencies>
     <dependency><groupId>dev.hiconic.explate</groupId><artifactId>explate-module-api</artifactId><version>${V.dev.hiconic.explate}</version></dependency>
     <dependency><groupId>dev.hiconic.explate</groupId><artifactId>explate-demo-model</artifactId><version>${V.dev.hiconic.explate}</version></dependency>

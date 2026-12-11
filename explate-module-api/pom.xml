@@ -3,7 +3,7 @@
   <parent><groupId>dev.hiconic.explate</groupId><artifactId>parent</artifactId><version>[1.0,1.1)</version></parent>
   <artifactId>explate-module-api</artifactId>
   <name>Explate Module API</name>
-  <version>1.0.1</version>
+  <version>1.0.2</version>
   <dependencies>
     <dependency><groupId>dev.hiconic.explate</groupId><artifactId>explate-api-model</artifactId><version>${V.dev.hiconic.explate}</version></dependency>
     <dependency><groupId>com.braintribe.gm</groupId><artifactId>modeled-templates</artifactId><version>${V.com.braintribe.gm}</version></dependency>

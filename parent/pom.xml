@@ -3,7 +3,7 @@
   <groupId>dev.hiconic.explate</groupId>
   <artifactId>parent</artifactId>
   <name>Explate Parent</name>
-  <version>1.0.1</version>
+  <version>1.0.2</version>
   <packaging>pom</packaging>
   <properties>
     <java.version>25</java.version>
