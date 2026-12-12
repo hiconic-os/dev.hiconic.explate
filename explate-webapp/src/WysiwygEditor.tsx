@@ -103,6 +103,7 @@ export function WysiwygEditor(props: {
     document.documentElement.dataset.theme = props.theme;
     document.body.innerHTML = value;
     document.body.contentEditable = "true";
+    document.body.spellcheck = false;
     currentSource = value;
     setCompletion(undefined);
     setLinkMark(undefined);

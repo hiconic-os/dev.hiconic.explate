@@ -282,14 +282,16 @@ export function App() {
     replaceView({ kind: "type", title: property.name, signature: property.typeSignature, path, trail, property });
   }
 
-  function jumpToPath(path: string) {
+  async function jumpToPath(path: string) {
     const parts = path.split(".");
     if (parts[0] !== "input" || !selected()) return;
     let signature = selected()!.inputType;
     const trail: Crumb[] = [{ label: "input", signature, path: "input" }];
     let propertyDetails: ExplateProperty | undefined;
     for (let index = 1; index < parts.length; index++) {
-      const owner = modelTypes().find(item => item.signature === targetType(signature));
+      const ownerType = targetType(signature);
+      const owner = modelTypes().find(item => item.signature === ownerType)
+        ?? await resolveEditorType(ownerType).catch(() => undefined);
       const property = list<ExplateProperty>(owner?.properties).find(item => item.name === parts[index]);
       if (!property) return;
       signature = property.typeSignature;
