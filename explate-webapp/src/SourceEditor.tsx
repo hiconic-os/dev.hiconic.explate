@@ -26,8 +26,8 @@ const templateHighlight = ViewPlugin.fromClass(class {
 }, { decorations: plugin => plugin.decorations });
 
 // Resolve local names against the instruction blocks that enclose this position.
-function bindingsAt(source: string, position: number): Map<string, string> {
-  const scopes: Map<string, string>[] = [new Map([["input", "input"]])];
+function bindingsAt(source: string, position: number, external: Record<string, string> = {}): Map<string, string> {
+  const scopes: Map<string, string>[] = [new Map([["input", "input"], ...Object.entries(external)])];
   for (const range of templateRanges(source.slice(0, position))) {
     if (range.kind !== "instruction" || range.to >= position) continue;
     const code = unquoted(source.slice(range.from, range.to)).trim();
@@ -57,7 +57,7 @@ function canonicalPath(path: string, bindings: Map<string, string>): string | un
   return base ? [base, ...parts].join(".") : undefined;
 }
 
-function linkDecorations(view: EditorView, functions: ExplateFunction[]): DecorationSet {
+function linkDecorations(view: EditorView, functions: ExplateFunction[], external: Record<string, string> = {}): DecorationSet {
   const source = view.state.doc.toString();
   const decorations: Range<Decoration>[] = [];
   const functionRanges = functionReferences(source, functions);
@@ -67,7 +67,7 @@ function linkDecorations(view: EditorView, functions: ExplateFunction[]): Decora
   }
   for (const range of templateRanges(source)) {
     const code = unquoted(source.slice(range.from, range.to));
-    const bindings = bindingsAt(source, range.from - 2);
+    const bindings = bindingsAt(source, range.from - 2, external);
     for (const match of code.matchAll(/\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\b/g)) {
       const offset = match.index ?? 0;
       if (code[offset - 1] === ".") continue;
@@ -90,13 +90,13 @@ function linkDecorations(view: EditorView, functions: ExplateFunction[]): Decora
 
 const refreshLinks = StateEffect.define<void>();
 
-function linkHighlight(functions: () => ExplateFunction[]) {
+function linkHighlight(functions: () => ExplateFunction[], bindings: () => Record<string, string>) {
   return ViewPlugin.fromClass(class {
     decorations: DecorationSet;
-    constructor(view: EditorView) { this.decorations = linkDecorations(view, functions()); }
+    constructor(view: EditorView) { this.decorations = linkDecorations(view, functions(), bindings()); }
     update(update: import("@codemirror/view").ViewUpdate) {
       if (update.docChanged || update.transactions.some(transaction => transaction.effects.some(effect => effect.is(refreshLinks))))
-        this.decorations = linkDecorations(update.view, functions());
+        this.decorations = linkDecorations(update.view, functions(), bindings());
     }
   }, { decorations: plugin => plugin.decorations });
 }
@@ -150,6 +150,7 @@ function locateError(doc: string, message: string): Diagnostic[] {
 
 export function SourceEditor(props: { value: string; onChange: (value: string) => void; theme: "dark" | "light"; error: string;
   diagnostics: ExplateDiagnostic[]; rootType?: string; modelTypes?: ExplateType[]; functions?: ExplateFunction[];
+  bindings?: Record<string, string>;
   resolveType?: (signature: string) => Promise<ExplateType>; onJump?: (path: string) => void;
   onFunctionJump?: (signature: string) => void }) {
   let host!: HTMLDivElement;
@@ -168,7 +169,7 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
     if (!active || active.to !== before.length) return null;
     const code = unquoted(before.slice(active.from));
     const path = code.match(/(?:^|[^\w.])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.([A-Za-z_]\w*)?$/);
-    const canonical = path && canonicalPath(path[1], bindingsAt(context.state.doc.toString(), active.from - 2));
+    const canonical = path && canonicalPath(path[1], bindingsAt(context.state.doc.toString(), active.from - 2, props.bindings));
     if (path && canonical) {
       let signature = props.rootType;
       for (const part of canonical.split(".").slice(1)) {
@@ -197,7 +198,7 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
       doc: props.value,
       parent: host,
       extensions: [basicSetup, html(), syntaxHighlighting(colors), templateHighlight,
-        linkHighlight(() => list(props.functions)), editorTheme,
+        linkHighlight(() => list(props.functions), () => props.bindings ?? {}), editorTheme,
         autocompletion({ override: [completions] }), keymap.of([{ key: "Tab", run: acceptCompletion }]),
         EditorView.domEventHandlers({
           pointermove: event => { pointerInside = true; host.classList.toggle("mod-link", event.ctrlKey || event.metaKey); return false; },
@@ -229,7 +230,7 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
   });
 
   createEffect(() => {
-    props.functions;
+    props.functions; props.bindings;
     view?.dispatch({ effects: refreshLinks.of() });
   });
 

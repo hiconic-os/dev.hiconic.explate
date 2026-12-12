@@ -48,6 +48,15 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                 "<article>\n  <h1>Order ${input.number}</h1>\n  <p>${(greeting input.customer.firstName)}</p>\n  <p>${input.customer.address.street}, ${input.customer.address.city}</p>\n  <ul>\n  %(for-each input.lines line)<li>${line.quantity} × ${line.product}</li>%(end)\n  </ul>\n</article>",
                 functionHelp("input.customer.firstName", "input.lines"), translations("sample-order")));
         explate.registry().register(new ExplateUseCaseDefinition(
+                "visual-order", "Visual order", "Edit a table and a list visually, then repeat their rows and items from the order model.",
+                "layout", Order.T, "html", factory, inputCmd, expertCmd,
+                this::exampleOrder,
+                "<article><h1>Order ${input.number}</h1><p>${input.customer.firstName} ${input.customer.lastName}</p>"
+                        + "<table><thead><tr><th>Product</th><th>Quantity</th></tr></thead><tbody>"
+                        + "<tr data-explate-repeat=\"input.lines line\"><td>${line.product}</td><td>${line.quantity}</td></tr>"
+                        + "</tbody></table><ul><li data-explate-repeat=\"input.lines line\">${line.product}</li></ul></article>",
+                functionHelp("input.customer.firstName", "input.lines"), translations("visual-order")));
+        explate.registry().register(new ExplateUseCaseDefinition(
                 "customer-letter", "Customer letter", "Use the same model from the customer's perspective.",
                 "mail", Customer.T, "html", factory, inputCmd, expertCmd,
                 () -> exampleOrder().getCustomer(),
@@ -63,6 +72,14 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
 
     private List<ExplateLocalizedText> translations(String id) {
         return switch (id) {
+            case "visual-order" -> List.of(
+                    tr("de", "Visuelle Bestellung", "Bearbeite Tabelle und Liste visuell und wiederhole Zeilen und Einträge aus dem Bestellmodell."),
+                    tr("pt", "Pedido visual", "Edite a tabela e a lista visualmente e repita linhas e itens do modelo."),
+                    tr("ru", "Визуальный заказ", "Редактируйте таблицу и список визуально."),
+                    tr("it", "Ordine visuale", "Modifica tabella e lista visivamente e ripeti righe ed elementi."),
+                    tr("fr", "Commande visuelle", "Modifiez le tableau et la liste visuellement et répétez leurs éléments."),
+                    tr("sk", "Vizuálna objednávka", "Upravte tabuľku a zoznam vizuálne a opakujte ich položky."),
+                    tr("es", "Pedido visual", "Edita la tabla y la lista visualmente y repite filas y elementos."));
             case "sample-order" -> List.of(
                     tr("de", "Beispielbestellung", "Erkunde Kunde, Adresse, Positionen und eine Demo-Funktion."),
                     tr("pt", "Pedido de exemplo", "Explore o cliente, a morada, os itens e uma função de demonstração."),

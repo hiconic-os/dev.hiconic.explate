@@ -239,12 +239,15 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         if (source == null || source.length() > MAX_SOURCE_LENGTH)
             throw invalid("HTML template source must be present and at most " + MAX_SOURCE_LENGTH + " characters");
         try {
-            Maybe<Template<Object>> parsed = (Maybe) definition.templateFactory().withRootType(definition.inputType()).parse(source);
+            Maybe<Template<Object>> parsed = (Maybe) definition.templateFactory().withRootType(definition.inputType())
+                    .parse(HtmlWysiwygTemplate.expand(source));
             if (parsed.isUnsatisfied())
                 throw new UnsatisfiedMaybeTunneling(parseFailure(parsed.whyUnsatisfied()).asMaybe());
             return true;
         } catch (UnsatisfiedMaybeTunneling e) {
             throw e;
+        } catch (IllegalArgumentException e) {
+            throw invalid("Invalid structural HTML template: " + e.getMessage());
         } catch (RuntimeException e) {
             throw new UnsatisfiedMaybeTunneling(InternalError.createTraceback(
                     InternalError.from(e, "Template validation failed"), "Template validation failed", logger::error).asMaybe());
@@ -258,7 +261,8 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         if (source == null || source.length() > MAX_SOURCE_LENGTH)
             throw invalid("HTML template source must be present and at most " + MAX_SOURCE_LENGTH + " characters");
         try {
-            Maybe<Template<Object>> parsed = (Maybe) definition.templateFactory().withRootType(definition.inputType()).parse(source);
+            Maybe<Template<Object>> parsed = (Maybe) definition.templateFactory().withRootType(definition.inputType())
+                    .parse(HtmlWysiwygTemplate.expand(source));
             if (parsed.isUnsatisfied())
                 throw new UnsatisfiedMaybeTunneling(parseFailure(parsed.whyUnsatisfied()).asMaybe());
             Template<Object> template = UnsatisfiedMaybeTunneling.getOrTunnel(parsed);

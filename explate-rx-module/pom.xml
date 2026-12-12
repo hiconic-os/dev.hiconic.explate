@@ -11,5 +11,6 @@
     <dependency><groupId>com.braintribe.gm</groupId><artifactId>json-marshaller</artifactId><version>${V.com.braintribe.gm}</version></dependency>
     <dependency><groupId>com.braintribe.gm</groupId><artifactId>cascading-meta-data</artifactId><version>${V.com.braintribe.gm}</version></dependency>
     <dependency><groupId>com.braintribe.gm</groupId><artifactId>essential-meta-data-model</artifactId><version>${V.com.braintribe.gm}</version></dependency>
+    <dependency><groupId>org.jsoup</groupId><artifactId>jsoup</artifactId><version>1.21.2</version></dependency>
   </dependencies>
 </project>

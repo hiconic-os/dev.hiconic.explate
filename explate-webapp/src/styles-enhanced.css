@@ -498,6 +498,30 @@ header, .tabs, aside, :root[data-theme="light"] header, :root[data-theme="light"
 .type-heading.large .type-glyph { width: 32px; height: 32px; border-radius: 8px; }
 .type-heading.large .type-glyph svg { width: 19px; height: 19px; }
 .type-heading.large .type-heading-package { font-size: 13px; }
+.model-type-list { align-items: stretch; }
+.model-type-list button { align-self: stretch; min-height: 94px; }
+.model-type-list .type-heading { min-height: 43px; align-content: start; }
+.model-type-list small { margin-top: auto; }
+.editor-pane-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--border); }
+.editor-pane-head h3 { border: 0; }
+.editor-mode-switch { display: flex; flex: none; gap: 2px; margin-right: 8px; padding: 3px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); }
+.editor-mode-switch button { padding: 4px 9px; font-size: 12px; color: var(--text-secondary); }
+.editor-mode-switch button.active { background: var(--accent-soft); color: var(--accent); }
+.wysiwyg-editor { display: flex; flex-direction: column; min-height: 0; flex: 1; position: relative; }
+.wysiwyg-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.wysiwyg-toolbar button { min-width: 28px; padding: 4px 7px; border-radius: 4px; font-size: 12px; }
+.wysiwyg-toolbar button:disabled { opacity: .4; }
+.wysiwyg-toolbar button.active { background: var(--accent-soft); color: var(--accent); }
+.wysiwyg-toolbar > span:last-child { margin-left: auto; color: var(--muted); font: 11px "JetBrains Mono Variable", monospace; }
+.wysiwyg-toolbar-separator { height: 18px; border-left: 1px solid var(--border); margin: 0 5px; }
+.wysiwyg-unit-chooser { display: inline-flex; gap: 2px; margin-left: 4px; border-left: 1px solid var(--border); padding-left: 7px; }
+.wysiwyg-editor > iframe { min-height: 0; flex: 1; width: 100%; border: 0; background: #fff; }
+.wysiwyg-message { color: #ef8896; font-size: 12px; padding: 7px 10px; }
+.wysiwyg-dialog-backdrop { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; background: #07121bd9; padding: 18px; }
+.wysiwyg-dialog { width: min(620px, 100%); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 16px 40px #0006; padding: 17px; }
+.wysiwyg-dialog h3 { padding: 0; border: 0; margin: 0 0 12px; font-size: 15px; }
+.wysiwyg-dialog-editor { height: 125px; overflow: hidden; border: 1px solid var(--border); border-radius: 6px; }
+.wysiwyg-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .type-glyph { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; flex: none; }
 .type-glyph svg { box-sizing: border-box; flex: none; }
 .type-glyph.enum { padding: 0; }
