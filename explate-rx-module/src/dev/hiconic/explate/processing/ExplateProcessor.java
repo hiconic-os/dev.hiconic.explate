@@ -240,7 +240,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
             throw invalid("HTML template source must be present and at most " + MAX_SOURCE_LENGTH + " characters");
         try {
             Maybe<Template<Object>> parsed = (Maybe) definition.templateFactory().withRootType(definition.inputType())
-                    .parse(HtmlWysiwygTemplate.expand(source));
+                    .parseHtml(source);
             if (parsed.isUnsatisfied())
                 throw new UnsatisfiedMaybeTunneling(parseFailure(parsed.whyUnsatisfied()).asMaybe());
             return true;
@@ -262,7 +262,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
             throw invalid("HTML template source must be present and at most " + MAX_SOURCE_LENGTH + " characters");
         try {
             Maybe<Template<Object>> parsed = (Maybe) definition.templateFactory().withRootType(definition.inputType())
-                    .parse(HtmlWysiwygTemplate.expand(source));
+                    .parseHtml(source);
             if (parsed.isUnsatisfied())
                 throw new UnsatisfiedMaybeTunneling(parseFailure(parsed.whyUnsatisfied()).asMaybe());
             Template<Object> template = UnsatisfiedMaybeTunneling.getOrTunnel(parsed);

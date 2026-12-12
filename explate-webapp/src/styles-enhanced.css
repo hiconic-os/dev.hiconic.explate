@@ -517,11 +517,6 @@ header, .tabs, aside, :root[data-theme="light"] header, :root[data-theme="light"
 .wysiwyg-unit-chooser { display: inline-flex; gap: 2px; margin-left: 4px; border-left: 1px solid var(--border); padding-left: 7px; }
 .wysiwyg-editor > iframe { min-height: 0; flex: 1; width: 100%; border: 0; background: #fff; }
 .wysiwyg-message { color: #ef8896; font-size: 12px; padding: 7px 10px; }
-.wysiwyg-dialog-backdrop { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; background: #07121bd9; padding: 18px; }
-.wysiwyg-dialog { width: min(620px, 100%); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 16px 40px #0006; padding: 17px; }
-.wysiwyg-dialog h3 { padding: 0; border: 0; margin: 0 0 12px; font-size: 15px; }
-.wysiwyg-dialog-editor { height: 125px; overflow: hidden; border: 1px solid var(--border); border-radius: 6px; }
-.wysiwyg-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .type-glyph { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; flex: none; }
 .type-glyph svg { box-sizing: border-box; flex: none; }
 .type-glyph.enum { padding: 0; }

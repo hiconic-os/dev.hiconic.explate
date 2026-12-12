@@ -1,25 +1,17 @@
-import { createEffect, createSignal, onCleanup } from "solid-js";
-import { SourceEditor } from "./SourceEditor";
+import { createEffect, createSignal } from "solid-js";
 import { templateRanges } from "./templateSyntax";
-import type { ExplateFunction, ExplateType } from "@dev.hiconic/explate_explate-api-model";
 
 type Unit = "tr" | "td" | "li";
-type Editing = { kind: "repeat" | "group"; value: string; target?: HTMLElement };
 
 const blockTags = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "BODY", "CAPTION", "DD", "DIV", "DL", "DT", "FIGCAPTION", "FIGURE", "FOOTER", "FORM", "H1", "H2", "H3", "H4", "H5", "H6", "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P", "PRE", "SECTION", "TABLE", "TBODY", "TD", "TFOOT", "TH", "THEAD", "TR", "UL"]);
 
 export function WysiwygEditor(props: {
   value: string; onChange: (value: string) => void; theme: "dark" | "light";
-  rootType?: string; modelTypes: ExplateType[]; functions: ExplateFunction[];
-  resolveType?: (signature: string) => Promise<ExplateType>;
-  onJump?: (path: string) => void; onFunctionJump?: (signature: string) => void;
   label: (key: string) => string;
 }) {
   let frame!: HTMLIFrameElement;
   let currentSource = "";
   let selectedNode: Node | null = null;
-  const [editing, setEditing] = createSignal<Editing>();
-  const [draft, setDraft] = createSignal("");
   const [selectedUnit, setSelectedUnit] = createSignal<Unit>();
   const [message, setMessage] = createSignal("");
 
@@ -111,53 +103,27 @@ export function WysiwygEditor(props: {
     setSelectedUnit(previous => previous && available.includes(previous) ? previous : available[0]);
   }
 
-  function editSelectedLoop() {
-    const element = selectedNode?.nodeType === 1 ? selectedNode as Element : selectedNode?.parentElement;
-    const control = element?.closest<HTMLElement>("[data-explate-repeat],[data-explate-open]");
-    if (!control) return;
-    const repeat = control.hasAttribute("data-explate-repeat");
-    const value = control.dataset.explateRepeat ?? control.dataset.explateOpen ?? "";
-    setEditing({ kind: repeat ? "repeat" : "group", target: control, value });
-    setDraft(`%(${repeat ? "for-each " : ""}${value})`);
-    setMessage("");
-  }
-
-  function start(kind: "repeat" | "group") {
+  function insertLoop() {
     const target = chosenUnit();
     if (!target) { setMessage(props.label("wysiwygSelectUnit")); return; }
-    const value = "%(for-each input.items item)";
-    setEditing({ kind, target, value });
-    setDraft(value);
+    const scope = target.tagName === "TR" ? "Row" : target.tagName === "LI" ? "ListItem" : "Cell";
+    const opening = `%(for-each input.items item promote: (${scope} scaffold: true))`;
+    target.before(scaffold(target, opening));
+    target.after(scaffold(target, "%(end)"));
     setMessage("");
+    emit();
   }
 
-  function scaffold(target: HTMLElement, attribute: string, value: string): HTMLElement {
+  function scaffold(target: HTMLElement, value: string): HTMLElement {
     const document = target.ownerDocument;
     const unit = document.createElement(target.tagName.toLowerCase());
-    unit.setAttribute(attribute, value);
     if (unit.tagName === "TR") {
       const cell = document.createElement("td");
       cell.colSpan = Math.max(1, target.querySelectorAll(":scope > td, :scope > th").length);
-      cell.textContent = attribute === "data-explate-open" ? props.label("wysiwygLoopStart") : props.label("wysiwygLoopEnd");
+      cell.textContent = value;
       unit.append(cell);
-    } else unit.textContent = attribute === "data-explate-open" ? props.label("wysiwygLoopStart") : props.label("wysiwygLoopEnd");
+    } else unit.textContent = value;
     return unit;
-  }
-
-  function save() {
-    const edit = editing();
-    if (!edit?.target) return;
-    const text = draft().trim();
-    const match = /^%\((for-each\s+[\s\S]+)\)$/.exec(text);
-    if (!match) { setMessage(props.label("wysiwygInvalidLoop")); return; }
-    if (edit.kind === "repeat") edit.target.setAttribute("data-explate-repeat", match[1].slice("for-each ".length));
-    else if (edit.target.hasAttribute("data-explate-open")) edit.target.setAttribute("data-explate-open", match[1]);
-    else {
-      edit.target.before(scaffold(edit.target, "data-explate-open", match[1]));
-      edit.target.after(scaffold(edit.target, "data-explate-close", "end"));
-    }
-    setEditing(undefined);
-    emit();
   }
 
   function insertExpression() {
@@ -219,9 +185,6 @@ export function WysiwygEditor(props: {
     if (doc()?.body && value !== currentSource) load(value);
   });
   createEffect(() => { if (doc()?.documentElement) doc()!.documentElement.dataset.theme = props.theme; });
-  const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setEditing(undefined); };
-  window.addEventListener("keydown", onKey);
-  onCleanup(() => window.removeEventListener("keydown", onKey));
 
   return <div class="wysiwyg-editor">
     <div class="wysiwyg-toolbar">
@@ -234,15 +197,13 @@ export function WysiwygEditor(props: {
       <button title={props.label("wysiwygTable")} onPointerDown={event => event.preventDefault()} onClick={insertTable}>▦</button>
       <span class="wysiwyg-toolbar-separator"/>
       <button onPointerDown={event => event.preventDefault()} onClick={insertExpression}>{props.label("wysiwygExpression")}</button>
-      <button onPointerDown={event => event.preventDefault()} onClick={() => start("repeat")} disabled={!selectedUnit()}>{props.label("wysiwygRepeat")}</button>
-      <button onPointerDown={event => event.preventDefault()} onClick={() => start("group")} disabled={!selectedUnit()}>{props.label("wysiwygGroup")}</button>
-      <button onPointerDown={event => event.preventDefault()} onClick={editSelectedLoop}>{props.label("wysiwygEditLoop")}</button>
+      <button onPointerDown={event => event.preventDefault()} onClick={insertLoop} disabled={!selectedUnit()}>{props.label("wysiwygRepeat")}</button>
       <span class="wysiwyg-unit-chooser">
         {(["tr", "td", "li"] as Unit[]).map(unit => <button class={selectedUnit() === unit ? "active" : ""} disabled={!unitAt(selectedNode, unit)} onPointerDown={event => event.preventDefault()} onClick={() => setSelectedUnit(unit)}>{`<${unit}>`}</button>)}
       </span>
       <span>{selectedUnit() ? `<${selectedUnit()}>` : props.label("wysiwygSelectUnit")}</span>
     </div>
-    <iframe ref={frame} title={props.label("wysiwygTitle")} sandbox="allow-same-origin" srcdoc={'<!doctype html><html><head><meta charset="utf-8"><style>html{font:15px/1.6 system-ui,sans-serif;background:#fff;color:#23303b}html[data-theme=dark]{background:#182431;color:#ecf0f3}body{min-height:100vh;margin:0;padding:20px;outline:none}table{border-collapse:collapse}td,th{border:1px solid #87939b;padding:6px 10px}li{padding:2px 4px}[data-explate-marker]{background:#e5f4e9;color:#125a44;border-radius:4px;padding:1px 3px;cursor:pointer}html[data-theme=dark] [data-explate-marker]{background:#244a42;color:#adf0cc}[data-explate-repeat]{outline:2px dashed #328f86;outline-offset:2px}[data-explate-open],[data-explate-close]{background:#f6e8cd;color:#674915;outline:1px dashed #af873d}html[data-theme=dark] [data-explate-open],html[data-theme=dark] [data-explate-close]{background:#4b3b26;color:#ffe0a2}</style></head><body></body></html>'}
+    <iframe ref={frame} title={props.label("wysiwygTitle")} sandbox="allow-same-origin" srcdoc={'<!doctype html><html><head><meta charset="utf-8"><style>html{font:15px/1.6 system-ui,sans-serif;background:#fff;color:#23303b}html[data-theme=dark]{background:#182431;color:#ecf0f3}body{min-height:100vh;margin:0;padding:20px;outline:none}table{border-collapse:collapse}td,th{border:1px solid #87939b;padding:6px 10px}li{padding:2px 4px}</style></head><body></body></html>'}
       onLoad={() => {
         const document = doc();
         if (!document) return;
@@ -250,14 +211,8 @@ export function WysiwygEditor(props: {
         document.addEventListener("selectionchange", select);
         document.body.addEventListener("input", emit);
         document.body.addEventListener("click", select);
-        document.body.addEventListener("blur", () => { if (!editing()) emit(); }, true);
+        document.body.addEventListener("blur", emit, true);
       }}/>
     {message() && <div class="wysiwyg-message">{message()}</div>}
-    {editing() && <div class="wysiwyg-dialog-backdrop"><div class="wysiwyg-dialog" role="dialog" aria-modal="true" aria-label={props.label("wysiwygEdit")}>
-      <h3>{props.label("wysiwygEdit")}</h3>
-      <div class="wysiwyg-dialog-editor"><SourceEditor value={draft()} onChange={setDraft} theme={props.theme} error="" diagnostics={[]} rootType={props.rootType} modelTypes={props.modelTypes} functions={props.functions} resolveType={props.resolveType} onJump={props.onJump} onFunctionJump={props.onFunctionJump}/></div>
-      {message() && <p class="wysiwyg-message">{message()}</p>}
-      <div class="wysiwyg-dialog-actions"><button onClick={() => setEditing(undefined)}>{props.label("wysiwygCancel")}</button><button class="primary" onClick={save}>{props.label("wysiwygApply")}</button></div>
-    </div></div>}
   </div>;
 }

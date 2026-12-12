@@ -53,8 +53,11 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                 this::exampleOrder,
                 "<article><h1>Order ${input.number}</h1><p>${input.customer.firstName} ${input.customer.lastName}</p>"
                         + "<table><thead><tr><th>Product</th><th>Quantity</th></tr></thead><tbody>"
-                        + "<tr data-explate-repeat=\"input.lines line\"><td>${line.product}</td><td>${line.quantity}</td></tr>"
-                        + "</tbody></table><ul><li data-explate-repeat=\"input.lines line\">${line.product}</li></ul></article>",
+                        + "<tr><td colspan=\"2\">%(for-each input.lines line promote: (Row scaffold: true))</td></tr>"
+                        + "<tr><td>${line.product}</td><td>${line.quantity}</td></tr>"
+                        + "<tr><td colspan=\"2\">%(end)</td></tr>"
+                        + "</tbody></table><ul><li>%(for-each input.lines line)</li>"
+                        + "<li>${line.product}</li><li>%(end)</li></ul></article>",
                 functionHelp("input.customer.firstName", "input.lines"), translations("visual-order")));
         explate.registry().register(new ExplateUseCaseDefinition(
                 "customer-letter", "Customer letter", "Use the same model from the customer's perspective.",
