@@ -288,6 +288,11 @@ export function App() {
     open({ kind: "type", title: parts.at(-1)!, signature, path, trail, property: propertyDetails });
   }
 
+  function jumpToFunction(signature: string) {
+    const item = functions().find(candidate => candidate.typeSignature === signature);
+    if (item) open({ kind: "function", title: item.name, signature });
+  }
+
   function close(index: number) {
     if (index === 0) return;
     setViews(items => items.filter((_, position) => position !== index));
@@ -437,7 +442,7 @@ export function App() {
         <Show when={current()?.kind === "document"}><div class="detail document-preview"><div class="eyebrow">{t("wordPreview")}</div><h2>{t("wordPreview")}</h2><p>{t("wordHelp")}</p><div class="document-controls"><label class="subtle icon-button upload-label"><Upload size={16}/>{docxName() || t("chooseDocx")}<input type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={event => void selectDocument(event.currentTarget.files?.[0])}/></label><button class="primary icon-button" disabled={!docxBase64() || busy()} onClick={() => void evaluateDocument()}><Play size={16}/>{busy() ? t("evaluating") : t("evaluate")}</button><Show when={pdfUrl()}><a class="subtle icon-button download-link" href={pdfUrl()} download={docxName().replace(/\.docx$/i, ".pdf")}><Download size={16}/>{t("downloadPdf")}</a></Show></div><Show when={pdfUrl()} fallback={<div class="document-empty"><FileText size={32}/><span>{t("wordEmpty")}</span></div>}><iframe class="pdf-preview" title={t("wordPreview")} src={pdfUrl()}/></Show></div></Show>
         <Show when={current()?.kind === "play"}><div class="play">
           <div class="pane-head"><div><div class="eyebrow">{t("playground")}</div><h2>{t("try")}</h2></div><div class="pane-actions"><button class="subtle icon-button" title={t("reset")} onClick={() => { setSource(selected()?.exampleTemplate ?? ""); setError(""); }}><RotateCcw size={16}/>{t("reset")}</button><button class="primary icon-button" disabled={busy()} onClick={() => void evaluate()}><Play size={16} fill="currentColor"/>{busy() ? t("evaluating") : t("evaluate")}</button></div></div>
-          <div class="play-grid" style={`grid-template-columns:${sourcePercent()}% 10px minmax(0, 1fr)`}><section class="pane"><h3><FileCode2 size={15}/>{t("source")}</h3><SourceEditor value={source()} onChange={editSource} theme={theme()} error={error()} diagnostics={diagnostics()} rootType={selected()?.inputType} modelTypes={modelTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath}/></section>
+          <div class="play-grid" style={`grid-template-columns:${sourcePercent()}% 10px minmax(0, 1fr)`}><section class="pane"><h3><FileCode2 size={15}/>{t("source")}</h3><SourceEditor value={source()} onChange={editSource} theme={theme()} error={error()} diagnostics={diagnostics()} rootType={selected()?.inputType} modelTypes={modelTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction}/></section>
             <div class="splitter play-splitter" role="separator" aria-label="Resize template and preview" aria-orientation="vertical" onPointerDown={resizePlay}/>
             <section class="pane result"><h3><Sparkles size={15}/>{t("result")}</h3><iframe ref={element => previewFrame = element} onLoad={updatePreview} title={t("result")} sandbox="allow-same-origin" srcdoc={'<!doctype html><html><head><meta charset="utf-8"><style>html{font:15px/1.6 system-ui,sans-serif;background:#172332;color:#e9edf4}html[data-theme=light]{color-scheme:light;background:#f8f6f0;color:#273545}body{margin:24px}a{color:#8bd4df}html[data-theme=light] a{color:#116b79}table{border-collapse:collapse}td,th{border:1px solid currentColor;padding:.4em}</style></head><body></body></html>'}/></section></div>
           <details class="html-source"><summary><Code2 size={15}/>{t("generated")}</summary><pre>{html()}</pre></details>

@@ -1,6 +1,6 @@
 import { createEffect, onCleanup, onMount } from "solid-js";
 import { EditorView, Decoration, MatchDecorator, ViewPlugin, keymap, type DecorationSet } from "@codemirror/view";
-import type { Range } from "@codemirror/state";
+import { StateEffect, type Range } from "@codemirror/state";
 import { syntaxHighlighting, HighlightStyle } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { basicSetup } from "codemirror";
@@ -9,6 +9,7 @@ import { acceptCompletion, autocompletion, type CompletionContext } from "@codem
 import { setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import type { ExplateFunction, ExplateProperty, ExplateType } from "@dev.hiconic/explate_explate-api-model";
 import type { ExplateDiagnostic } from "./api";
+import { functionReferences, templateRanges, unquoted } from "./templateSyntax";
 
 const templateMatcher = new MatchDecorator({
   regexp: /\$\{[^}]*\}|#\{[^}]*\}|%\([^)]*\)/g,
@@ -23,53 +24,6 @@ const templateHighlight = ViewPlugin.fromClass(class {
     this.decorations = templateMatcher.updateDeco(update, this.decorations);
   }
 }, { decorations: plugin => plugin.decorations });
-
-type TemplateRange = { from: number; to: number; kind: "output" | "instruction" };
-
-function templateRanges(source: string): TemplateRange[] {
-  const result: TemplateRange[] = [];
-  for (let index = 0; index < source.length - 1; index++) {
-    const opening = source.slice(index, index + 2);
-    if (opening === "#{") {
-      index = source.indexOf("}", index + 2);
-      if (index < 0) break;
-      continue;
-    }
-    if (opening !== "${" && opening !== "%(") continue;
-    const kind = opening === "${" ? "output" : "instruction";
-    const from = index + 2;
-    let depth = 1;
-    let quote = "";
-    let cursor = from;
-    for (; cursor < source.length; cursor++) {
-      const char = source[cursor];
-      if (quote) {
-        if (char === "\\") { cursor++; continue; }
-        if (char === quote) quote = "";
-      } else if (char === "\"" || char === "'") quote = char;
-      else if (kind === "instruction" && char === "(") depth++;
-      else if (char === (kind === "output" ? "}" : ")") && --depth === 0) break;
-    }
-    result.push({ from, to: cursor, kind });
-    index = cursor;
-  }
-  return result;
-}
-
-function unquoted(source: string): string {
-  let quote = "";
-  let escaped = false;
-  return [...source].map(char => {
-    if (quote) {
-      if (escaped) escaped = false;
-      else if (char === "\\") escaped = true;
-      else if (char === quote) quote = "";
-      return " ";
-    }
-    if (char === "\"" || char === "'") { quote = char; return " "; }
-    return char;
-  }).join("");
-}
 
 // Resolve local names against the instruction blocks that enclose this position.
 function bindingsAt(source: string, position: number): Map<string, string> {
@@ -103,15 +57,22 @@ function canonicalPath(path: string, bindings: Map<string, string>): string | un
   return base ? [base, ...parts].join(".") : undefined;
 }
 
-function pathDecorations(view: EditorView): DecorationSet {
+function linkDecorations(view: EditorView, functions: ExplateFunction[]): DecorationSet {
   const source = view.state.doc.toString();
   const decorations: Range<Decoration>[] = [];
+  const functionRanges = functionReferences(source, functions);
+  for (const reference of functionRanges) {
+    decorations.push(Decoration.mark({ class: "cm-function-link-inline",
+      attributes: { "data-function": reference.signature } }).range(reference.from, reference.to));
+  }
   for (const range of templateRanges(source)) {
     const code = unquoted(source.slice(range.from, range.to));
     const bindings = bindingsAt(source, range.from - 2);
     for (const match of code.matchAll(/\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\b/g)) {
       const offset = match.index ?? 0;
       if (code[offset - 1] === ".") continue;
+      const wordFrom = range.from + offset;
+      if (functionRanges.some(item => wordFrom >= item.from && wordFrom < item.to)) continue;
       if (!canonicalPath(match[0], bindings)) continue;
       let segmentFrom = range.from + offset;
       const parts = match[0].split(".");
@@ -127,13 +88,18 @@ function pathDecorations(view: EditorView): DecorationSet {
   return Decoration.set(decorations, true);
 }
 
-const pathHighlight = ViewPlugin.fromClass(class {
-  decorations: DecorationSet;
-  constructor(view: EditorView) { this.decorations = pathDecorations(view); }
-  update(update: import("@codemirror/view").ViewUpdate) {
-    if (update.docChanged) this.decorations = pathDecorations(update.view);
-  }
-}, { decorations: plugin => plugin.decorations });
+const refreshLinks = StateEffect.define<void>();
+
+function linkHighlight(functions: () => ExplateFunction[]) {
+  return ViewPlugin.fromClass(class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) { this.decorations = linkDecorations(view, functions()); }
+    update(update: import("@codemirror/view").ViewUpdate) {
+      if (update.docChanged || update.transactions.some(transaction => transaction.effects.some(effect => effect.is(refreshLinks))))
+        this.decorations = linkDecorations(update.view, functions());
+    }
+  }, { decorations: plugin => plugin.decorations });
+}
 
 const colors = HighlightStyle.define([
   { tag: tags.tagName, color: "var(--cm-tag)" },
@@ -184,7 +150,8 @@ function locateError(doc: string, message: string): Diagnostic[] {
 
 export function SourceEditor(props: { value: string; onChange: (value: string) => void; theme: "dark" | "light"; error: string;
   diagnostics: ExplateDiagnostic[]; rootType?: string; modelTypes?: ExplateType[]; functions?: ExplateFunction[];
-  resolveType?: (signature: string) => Promise<ExplateType>; onJump?: (path: string) => void }) {
+  resolveType?: (signature: string) => Promise<ExplateType>; onJump?: (path: string) => void;
+  onFunctionJump?: (signature: string) => void }) {
   let host!: HTMLDivElement;
   let view: EditorView | undefined;
   let pointerInside = false;
@@ -229,16 +196,23 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
     view = new EditorView({
       doc: props.value,
       parent: host,
-      extensions: [basicSetup, html(), syntaxHighlighting(colors), templateHighlight, pathHighlight, editorTheme,
+      extensions: [basicSetup, html(), syntaxHighlighting(colors), templateHighlight,
+        linkHighlight(() => list(props.functions)), editorTheme,
         autocompletion({ override: [completions] }), keymap.of([{ key: "Tab", run: acceptCompletion }]),
         EditorView.domEventHandlers({
           pointermove: event => { pointerInside = true; host.classList.toggle("mod-link", event.ctrlKey || event.metaKey); return false; },
           pointerleave: () => { pointerInside = false; host.classList.remove("mod-link"); return false; },
           click: event => {
             if (!event.ctrlKey && !event.metaKey) return false;
-            const path = (event.target as HTMLElement).closest<HTMLElement>(".cm-path-link-inline")?.dataset.path;
-            if (!path) return false;
-            props.onJump?.(path); event.preventDefault(); return true;
+            const target = event.target as HTMLElement;
+            const path = target.closest<HTMLElement>(".cm-path-link-inline")?.dataset.path;
+            if (path) props.onJump?.(path);
+            else {
+              const signature = target.closest<HTMLElement>(".cm-function-link-inline")?.dataset.function;
+              if (!signature) return false;
+              props.onFunctionJump?.(signature);
+            }
+            event.preventDefault(); return true;
           }
         }),
         EditorView.lineWrapping,
@@ -252,6 +226,11 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
     const source = props.value;
     if (view && view.state.doc.toString() !== source)
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: source } });
+  });
+
+  createEffect(() => {
+    props.functions;
+    view?.dispatch({ effects: refreshLinks.of() });
   });
 
   createEffect(() => {

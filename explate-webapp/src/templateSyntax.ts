@@ -1,0 +1,89 @@
+export type TemplateRange = { from: number; to: number; kind: "output" | "instruction" };
+export type FunctionReference = { from: number; to: number; signature: string };
+export type KnownFunction = { name: string; kind: string; typeSignature: string };
+
+function isEscaped(source: string, index: number): boolean {
+  let backslashes = 0;
+  for (let cursor = index - 1; cursor >= 0 && source[cursor] === "\\"; cursor--) backslashes++;
+  return backslashes % 2 !== 0;
+}
+
+// Match StringTemplateSource's marker boundaries. This only locates editor tokens;
+// the server remains responsible for parsing and validating the template.
+function markerEnd(source: string, from: number, closing: ")" | "}"): number {
+  let quote = "";
+  let braces = 0, brackets = 0, parentheses = 0;
+  for (let cursor = from; cursor < source.length; cursor++) {
+    const char = source[cursor];
+    if (quote) {
+      if (char === quote && !isEscaped(source, cursor)) quote = "";
+    } else if (isEscaped(source, cursor)) {
+      continue;
+    } else if (char === "'" || char === '"') {
+      quote = char;
+    } else if (char === "{") braces++;
+    else if (char === "}") {
+      if (closing === "}" && !braces && !brackets && !parentheses) return cursor;
+      if (braces) braces--;
+    } else if (char === "[") brackets++;
+    else if (char === "]") brackets = Math.max(0, brackets - 1);
+    else if (char === "(") parentheses++;
+    else if (char === ")") {
+      if (closing === ")" && !braces && !brackets && !parentheses) return cursor;
+      parentheses = Math.max(0, parentheses - 1);
+    }
+  }
+  return -1;
+}
+
+export function templateRanges(source: string): TemplateRange[] {
+  const result: TemplateRange[] = [];
+  for (let index = 0; index < source.length - 1; index++) {
+    const opening = source.slice(index, index + 2);
+    if (opening !== "${" && opening !== "%(" && opening !== "#{") continue;
+    if (isEscaped(source, index)) continue;
+    const kind = opening === "${" ? "output" : "instruction";
+    const from = index + 2;
+    const end = markerEnd(source, from, opening === "%(" ? ")" : "}");
+    if (opening !== "#{") result.push({ from, to: end < 0 ? source.length : end, kind });
+    if (end < 0) break;
+    index = end;
+  }
+  return result;
+}
+
+export function unquoted(source: string): string {
+  let quote = "";
+  let escaped = false;
+  // CodeMirror and Java source offsets both count UTF-16 code units.
+  return source.split("").map(char => {
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === quote) quote = "";
+      return " ";
+    }
+    if (char === "\"" || char === "'") { quote = char; return " "; }
+    return char;
+  }).join("");
+}
+
+export function functionReferences(source: string, functions: KnownFunction[]): FunctionReference[] {
+  const known = new Map(functions.map(item => [`${item.kind}:${item.name}`, item.typeSignature]));
+  const result: FunctionReference[] = [];
+  for (const range of templateRanges(source)) {
+    const code = unquoted(source.slice(range.from, range.to));
+    const add = (name: string, offset: number, kind: "function" | "instruction") => {
+      const signature = known.get(`${kind}:${name}`);
+      if (signature) result.push({ from: range.from + offset, to: range.from + offset + name.length, signature });
+    };
+    if (range.kind === "instruction") {
+      const directive = /^\s*([A-Za-z_][\w-]*)/.exec(code);
+      if (directive) add(directive[1], directive[0].length - directive[1].length, "instruction");
+    }
+    for (const call of code.matchAll(/\(\s*([A-Za-z_][\w-]*)/g)) {
+      add(call[1], (call.index ?? 0) + call[0].length - call[1].length, "function");
+    }
+  }
+  return result;
+}
