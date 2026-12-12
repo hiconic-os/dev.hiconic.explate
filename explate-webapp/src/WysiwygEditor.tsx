@@ -159,26 +159,33 @@ export function WysiwygEditor(props: {
   function hoverLink(event: MouseEvent) {
     const document = doc();
     if (!document?.body || !(event.ctrlKey || event.metaKey)) {
-      hoveredLink = undefined; setLinkMark(undefined); return;
+      clearHoveredLink(); return;
     }
     const position = document.caretPositionFromPoint?.(event.clientX, event.clientY);
     const fallback = (document as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null })
       .caretRangeFromPoint?.(event.clientX, event.clientY);
     const node = position?.offsetNode ?? fallback?.startContainer;
     const offset = position?.offset ?? fallback?.startOffset;
-    if (!node || offset === undefined) { hoveredLink = undefined; setLinkMark(undefined); return; }
+    if (!node || offset === undefined) { clearHoveredLink(); return; }
     const map = editableTextMap(document.body);
     const at = textOffset(map, node, offset);
     const link = at === undefined ? undefined : linksIn(map.source, props.functions).find(item => at >= item.from && at <= item.to);
-    if (!link) { hoveredLink = undefined; setLinkMark(undefined); return; }
+    if (!link) { clearHoveredLink(); return; }
     const range = textRange(document, map, link.from, link.to);
     if (!range) return;
     hoveredLink = link;
+    document.body.style.cursor = "pointer";
     const rect = range.getBoundingClientRect();
     const frameRect = frame.getBoundingClientRect();
     const hostRect = host.getBoundingClientRect();
     setLinkMark({ left: frameRect.left - hostRect.left + rect.left,
       top: frameRect.top - hostRect.top + rect.bottom - 2, width: rect.width, height: 2 });
+  }
+
+  function clearHoveredLink() {
+    hoveredLink = undefined;
+    setLinkMark(undefined);
+    if (doc()?.body) doc()!.body.style.cursor = "";
   }
 
   function select() {
@@ -298,6 +305,7 @@ export function WysiwygEditor(props: {
         document.body.addEventListener("input", emit);
         document.body.addEventListener("input", () => { void updateCompletion(); });
         document.body.addEventListener("keyup", event => {
+          if (event.key === "Control" || event.key === "Meta") clearHoveredLink();
           if (event.key === "Escape") setCompletion(undefined);
           else if (event.key !== "Tab" && event.key !== "Enter") void updateCompletion();
         });
@@ -307,7 +315,7 @@ export function WysiwygEditor(props: {
           }
         });
         document.body.addEventListener("mousemove", hoverLink);
-        document.body.addEventListener("mouseleave", () => { hoveredLink = undefined; setLinkMark(undefined); });
+        document.body.addEventListener("mouseleave", clearHoveredLink);
         document.body.addEventListener("click", event => {
           if (!(event.ctrlKey || event.metaKey) || !hoveredLink) return;
           event.preventDefault();
