@@ -45,7 +45,7 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                 "sample-order", "Sample order", "Explore a customer, nested address, line items and a demo greeting function.",
                 "receipt", Order.T, "html", factory, inputCmd, expertCmd,
                 this::exampleOrder,
-                "<article>\n  <h1>Order ${input.number}</h1>\n  <p>${(greeting input.customer.firstName)}</p>\n  <p>${input.customer.address.street}, ${input.customer.address.city}</p>\n  <ul>\n  %(for-each input.lines line)<li>${line.quantity} × ${line.product}</li>%(end)\n  </ul>\n</article>",
+                "<article>\n  <h1>Order ${input.number}</h1>\n  <p>${(greeting input.customer.firstName)}</p>\n  <p>${input.customer.address.street}, ${input.customer.address.city}</p>\n  <ul>\n    <li>%(for-each input.lines line)</li>\n    <li>${line.quantity} × ${line.product}</li>\n    <li>%(end)</li>\n  </ul>\n</article>",
                 functionHelp("input.customer.firstName", "input.lines"), translations("sample-order")));
         explate.registry().register(new ExplateUseCaseDefinition(
                 "visual-order", "Visual order", "Edit a table and a list visually, then repeat their rows and items from the order model.",
@@ -123,7 +123,7 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                 "<p>Hello from the example:</p>\n<p>${(greeting " + namePath + ")}</p>"));
         help.put(dev.hiconic.template.model.core.instr.ForEach.T.getTypeSignature(), new ExplateFunctionHelp(
                 "The iterable is evaluated once. Its elements are bound to the named variable inside the block. The variable is not available after end.",
-                linesPath == null ? null : "<ul>\n%(for-each " + linesPath + " line)\n  <li>${line.product}</li>\n%(end)\n</ul>"));
+                linesPath == null ? null : "<ul>\n  <li>%(for-each " + linesPath + " line)</li>\n  <li>${line.product}</li>\n  <li>%(end)</li>\n</ul>"));
         help.put(dev.hiconic.template.model.core.vd.Add.T.getTypeSignature(), new ExplateFunctionHelp(
                 "Arithmetic addition returns a value. It does not mutate a collection.",
                 "<p>Two plus three: ${(add 2 3)}</p>\n<p>Ten plus five: ${(add 10 5)}</p>"));
