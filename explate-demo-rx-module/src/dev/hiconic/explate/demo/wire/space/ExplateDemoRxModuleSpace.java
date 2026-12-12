@@ -103,12 +103,13 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
         Map<String, ExplateFunctionHelp> help = new HashMap<>();
         help.put(Greeting.T.getTypeSignature(), new ExplateFunctionHelp(
                 "The demo module supplies this evaluator. It converts the given text into a greeting; it does not change the input.",
-                "<p>${(greeting " + namePath + ")}</p>"));
+                "<p>Hello from the example:</p>\n<p>${(greeting " + namePath + ")}</p>"));
         help.put(dev.hiconic.template.model.core.instr.ForEach.T.getTypeSignature(), new ExplateFunctionHelp(
                 "The iterable is evaluated once. Its elements are bound to the named variable inside the block. The variable is not available after end.",
-                linesPath == null ? null : "<ul>%(for-each " + linesPath + " line)<li>${line.product}</li>%(end)</ul>"));
+                linesPath == null ? null : "<ul>\n%(for-each " + linesPath + " line)\n  <li>${line.product}</li>\n%(end)\n</ul>"));
         help.put(dev.hiconic.template.model.core.vd.Add.T.getTypeSignature(), new ExplateFunctionHelp(
-                "Arithmetic addition returns a value. It does not mutate a collection.", "<p>${(add 2 3)}</p>"));
+                "Arithmetic addition returns a value. It does not mutate a collection.",
+                "<p>Two plus three: ${(add 2 3)}</p>\n<p>Ten plus five: ${(add 10 5)}</p>"));
         help.put(dev.hiconic.template.model.core.instr.Add.T.getTypeSignature(), new ExplateFunctionHelp(
                 "Collection mutation inserts a value into the target collection. This instruction does not render text directly.", null));
         return help;

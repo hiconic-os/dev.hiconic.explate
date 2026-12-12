@@ -202,8 +202,9 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         ExplateFunctionHelp help = definition.functionHelp().get(type.getTypeSignature());
         if (help != null) {
             result.setGuide(help.explanation());
-            result.setExampleTemplate(help.exampleTemplate());
         }
+        result.setExampleTemplate(help != null && help.exampleTemplate() != null
+                ? help.exampleTemplate() : CoreFunctionExamples.example(kind, name));
         ModelOracle model = instructionCmdResolver.getModelOracle();
         if (model.findGmType(type.getTypeSignature()) != null) {
             result.setDescription(description(instructionCmdResolver.getMetaData().entityType(type)

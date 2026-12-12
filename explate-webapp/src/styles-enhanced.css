@@ -512,6 +512,8 @@ header, .tabs, aside, :root[data-theme="light"] header, :root[data-theme="light"
 .function-card-badges { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
 .function-card-badges .function-category { margin-left: 0; }
 .function-card code { background: var(--surface); color: var(--accent); }
+.function-card-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; margin-bottom: 0; }
+.function-example { font: 13px/1.6 var(--font-mono, monospace); tab-size: 2; }
 .guide section h4, :root[data-theme="light"] .guide section h4 { color: var(--text); }
 
 /* Light mode uses deeper foregrounds on gently tinted surfaces. */
