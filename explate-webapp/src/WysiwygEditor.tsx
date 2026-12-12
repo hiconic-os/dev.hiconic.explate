@@ -4,7 +4,9 @@ import { templateRanges } from "./templateSyntax";
 import type { ExplateFunction, ExplateType } from "@dev.hiconic/explate_explate-api-model";
 
 type Unit = "tr" | "td" | "li";
-type Editing = { kind: "marker" | "repeat" | "group"; value: string; target?: HTMLElement; bindings?: Record<string, string> };
+type Editing = { kind: "repeat" | "group"; value: string; target?: HTMLElement };
+
+const blockTags = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "BODY", "CAPTION", "DD", "DIV", "DL", "DT", "FIGCAPTION", "FIGURE", "FOOTER", "FORM", "H1", "H2", "H3", "H4", "H5", "H6", "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P", "PRE", "SECTION", "TABLE", "TBODY", "TD", "TFOOT", "TH", "THEAD", "TR", "UL"]);
 
 export function WysiwygEditor(props: {
   value: string; onChange: (value: string) => void; theme: "dark" | "light";
@@ -36,11 +38,51 @@ export function WysiwygEditor(props: {
     if (!body) return currentSource;
     const clone = body.cloneNode(true) as HTMLElement;
     const markers: string[] = [];
-    clone.querySelectorAll("[data-explate-marker]").forEach(marker => {
-      const token = `EXPLATE_EDITOR_TOKEN_${markers.length}_END`;
-      markers.push(marker.textContent ?? "");
-      marker.replaceWith(clone.ownerDocument.createTextNode(token));
-    });
+    const protect = (nodes: Text[]) => {
+      const source = nodes.map(node => node.data).join("");
+      const ranges = templateRanges(source).filter(range => range.to < source.length && source[range.to] === (range.kind === "output" ? "}" : ")"));
+      const offsets: number[] = [];
+      let offset = 0;
+      for (const node of nodes) { offsets.push(offset); offset += node.data.length; }
+      for (const range of ranges.reverse()) {
+        const from = range.from - 2;
+        const to = range.to + 1;
+        const token = `EXPLATE_EDITOR_TOKEN_${markers.length}_END`;
+        markers.push(source.slice(from, to));
+        for (let index = nodes.length - 1; index >= 0; index--) {
+          const start = offsets[index];
+          const end = start + nodes[index].data.length;
+          if (end <= from || start >= to) continue;
+          const left = Math.max(0, from - start);
+          const right = Math.min(nodes[index].data.length, to - start);
+          nodes[index].data = nodes[index].data.slice(0, left) + (start <= from && from < end ? token : "") + nodes[index].data.slice(right);
+          if (!nodes[index].data) {
+            let parent = nodes[index].parentElement;
+            nodes[index].remove();
+            while (parent && !blockTags.has(parent.tagName) && !parent.childNodes.length) {
+              const next = parent.parentElement;
+              parent.remove();
+              parent = next;
+            }
+          }
+        }
+      }
+    };
+    const walk = (element: Element) => {
+      let text: Text[] = [];
+      const flush = () => { if (text.length) protect(text); text = []; };
+      const visit = (node: Node) => {
+        if (node.nodeType === 3) { text.push(node as Text); return; }
+        if (node.nodeType !== 1) return;
+        const child = node as Element;
+        if (child.matches("script,style")) { flush(); return; }
+        if (blockTags.has(child.tagName)) { flush(); walk(child); return; }
+        for (const nested of child.childNodes) visit(nested);
+      };
+      for (const child of element.childNodes) visit(child);
+      flush();
+    };
+    walk(clone);
     let html = clone.innerHTML;
     markers.forEach((marker, index) => { html = html.replace(`EXPLATE_EDITOR_TOKEN_${index}_END`, marker); });
     return html;
@@ -52,42 +94,12 @@ export function WysiwygEditor(props: {
     props.onChange(value);
   }
 
-  function markExpressions(root: HTMLElement) {
-    const document = root.ownerDocument;
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    const nodes: Text[] = [];
-    while (walker.nextNode()) {
-      const node = walker.currentNode as Text;
-      if (!node.parentElement?.closest("script,style,[data-explate-marker]")) nodes.push(node);
-    }
-    for (const node of nodes) {
-      const text = node.data;
-      const ranges = templateRanges(text).filter(range => range.to < text.length && text[range.to] === (range.kind === "output" ? "}" : ")"));
-      if (!ranges.length) continue;
-      const fragment = document.createDocumentFragment();
-      let cursor = 0;
-      for (const range of ranges) {
-        const start = range.from - 2;
-        fragment.append(document.createTextNode(text.slice(cursor, start)));
-        const marker = document.createElement("span");
-        marker.dataset.explateMarker = "true";
-        marker.contentEditable = "false";
-        marker.textContent = text.slice(start, range.to + 1);
-        fragment.append(marker);
-        cursor = range.to + 1;
-      }
-      fragment.append(document.createTextNode(text.slice(cursor)));
-      node.replaceWith(fragment);
-    }
-  }
-
   function load(value: string) {
     const document = doc();
     if (!document?.body) return;
     document.documentElement.dataset.theme = props.theme;
     document.body.innerHTML = value;
     document.body.contentEditable = "true";
-    markExpressions(document.body);
     currentSource = value;
   }
 
@@ -97,46 +109,6 @@ export function WysiwygEditor(props: {
     selectedNode = selection.anchorNode;
     const available = (["td", "tr", "li"] as Unit[]).filter(kind => unitAt(selectedNode, kind));
     setSelectedUnit(previous => previous && available.includes(previous) ? previous : available[0]);
-  }
-
-  function bindingsFor(target: HTMLElement): Record<string, string> {
-    const bindings: Record<string, string> = {};
-    const path: Element[] = [];
-    for (let element: Element | null = target; element; element = element.parentElement) path.unshift(element);
-    const bind = (instruction: string) => {
-      const match = /^for-each\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s+([A-Za-z_]\w*)\s*$/.exec(instruction);
-      if (!match) return;
-      const [root, ...parts] = match[1].split(".");
-      bindings[match[2]] = [bindings[root] ?? root, ...parts].join(".");
-    };
-    for (const element of path) {
-      const siblings = element.parentElement?.children;
-      if (siblings) {
-        const active: string[] = [];
-        for (const sibling of siblings) {
-          if (sibling === element) break;
-          if (sibling.hasAttribute("data-explate-open")) active.push(sibling.getAttribute("data-explate-open") ?? "");
-          if (sibling.hasAttribute("data-explate-close")) active.pop();
-        }
-        active.forEach(bind);
-      }
-      if (element.hasAttribute("data-explate-repeat")) bind("for-each " + element.getAttribute("data-explate-repeat"));
-    }
-    return bindings;
-  }
-
-  function editMarker(target: HTMLElement) {
-    const value = target.textContent ?? "";
-    setEditing({ kind: "marker", target, value, bindings: bindingsFor(target) });
-    setDraft(value);
-    setMessage("");
-  }
-
-  function handleClick(event: MouseEvent) {
-    const target = event.target as HTMLElement;
-    const marker = target.closest<HTMLElement>("[data-explate-marker]");
-    if (marker) { editMarker(marker); return; }
-    select();
   }
 
   function editSelectedLoop() {
@@ -153,7 +125,7 @@ export function WysiwygEditor(props: {
   function start(kind: "repeat" | "group") {
     const target = chosenUnit();
     if (!target) { setMessage(props.label("wysiwygSelectUnit")); return; }
-    const value = kind === "repeat" ? "%(for-each input.items item)" : "%(for-each input.items item)";
+    const value = "%(for-each input.items item)";
     setEditing({ kind, target, value });
     setDraft(value);
     setMessage("");
@@ -176,18 +148,13 @@ export function WysiwygEditor(props: {
     const edit = editing();
     if (!edit?.target) return;
     const text = draft().trim();
-    if (edit.kind === "marker") {
-      if (!/^\$\{[\s\S]+\}$|^%\([\s\S]+\)$/.test(text)) { setMessage(props.label("wysiwygInvalidMarker")); return; }
-      edit.target.textContent = text;
-    } else {
-      const match = /^%\((for-each\s+[\s\S]+)\)$/.exec(text);
-      if (!match) { setMessage(props.label("wysiwygInvalidLoop")); return; }
-      if (edit.kind === "repeat") edit.target.setAttribute("data-explate-repeat", match[1].slice("for-each ".length));
-      else if (edit.target.hasAttribute("data-explate-open")) edit.target.setAttribute("data-explate-open", match[1]);
-      else {
-        edit.target.before(scaffold(edit.target, "data-explate-open", match[1]));
-        edit.target.after(scaffold(edit.target, "data-explate-close", "end"));
-      }
+    const match = /^%\((for-each\s+[\s\S]+)\)$/.exec(text);
+    if (!match) { setMessage(props.label("wysiwygInvalidLoop")); return; }
+    if (edit.kind === "repeat") edit.target.setAttribute("data-explate-repeat", match[1].slice("for-each ".length));
+    else if (edit.target.hasAttribute("data-explate-open")) edit.target.setAttribute("data-explate-open", match[1]);
+    else {
+      edit.target.before(scaffold(edit.target, "data-explate-open", match[1]));
+      edit.target.after(scaffold(edit.target, "data-explate-close", "end"));
     }
     setEditing(undefined);
     emit();
@@ -199,13 +166,13 @@ export function WysiwygEditor(props: {
     if (!document || !selection?.rangeCount) return;
     const range = selection.getRangeAt(0);
     if (!document.body.contains(range.startContainer)) return;
-    const marker = document.createElement("span");
-    marker.dataset.explateMarker = "true";
-    marker.contentEditable = "false";
-    marker.textContent = "${input}";
+    const marker = document.createTextNode("${input}");
     range.deleteContents();
     range.insertNode(marker);
-    editMarker(marker);
+    range.setStart(marker, 2);
+    range.setEnd(marker, 7);
+    selection.removeAllRanges();
+    selection.addRange(range);
     emit();
   }
 
@@ -282,13 +249,13 @@ export function WysiwygEditor(props: {
         load(props.value);
         document.addEventListener("selectionchange", select);
         document.body.addEventListener("input", emit);
-        document.body.addEventListener("click", handleClick);
-        document.body.addEventListener("blur", () => { if (!editing()) { load(serialize()); emit(); } }, true);
+        document.body.addEventListener("click", select);
+        document.body.addEventListener("blur", () => { if (!editing()) emit(); }, true);
       }}/>
     {message() && <div class="wysiwyg-message">{message()}</div>}
     {editing() && <div class="wysiwyg-dialog-backdrop"><div class="wysiwyg-dialog" role="dialog" aria-modal="true" aria-label={props.label("wysiwygEdit")}>
       <h3>{props.label("wysiwygEdit")}</h3>
-      <div class="wysiwyg-dialog-editor"><SourceEditor value={draft()} onChange={setDraft} theme={props.theme} error="" diagnostics={[]} rootType={props.rootType} modelTypes={props.modelTypes} functions={props.functions} bindings={editing()?.bindings} resolveType={props.resolveType} onJump={props.onJump} onFunctionJump={props.onFunctionJump}/></div>
+      <div class="wysiwyg-dialog-editor"><SourceEditor value={draft()} onChange={setDraft} theme={props.theme} error="" diagnostics={[]} rootType={props.rootType} modelTypes={props.modelTypes} functions={props.functions} resolveType={props.resolveType} onJump={props.onJump} onFunctionJump={props.onFunctionJump}/></div>
       {message() && <p class="wysiwyg-message">{message()}</p>}
       <div class="wysiwyg-dialog-actions"><button onClick={() => setEditing(undefined)}>{props.label("wysiwygCancel")}</button><button class="primary" onClick={save}>{props.label("wysiwygApply")}</button></div>
     </div></div>}
