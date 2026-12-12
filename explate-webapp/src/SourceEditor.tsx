@@ -7,9 +7,10 @@ import { basicSetup } from "codemirror";
 import { html } from "@codemirror/lang-html";
 import { acceptCompletion, autocompletion, type CompletionContext } from "@codemirror/autocomplete";
 import { setDiagnostics, type Diagnostic } from "@codemirror/lint";
-import type { ExplateFunction, ExplateProperty, ExplateType } from "@dev.hiconic/explate_explate-api-model";
+import type { ExplateFunction, ExplateType } from "@dev.hiconic/explate_explate-api-model";
 import type { ExplateDiagnostic } from "./api";
-import { functionReferences, templateRanges, unquoted } from "./templateSyntax";
+import { templateRanges } from "./templateSyntax";
+import { completionAt, linksIn } from "./templateNavigation";
 
 const templateMatcher = new MatchDecorator({
   regexp: /\$\{[^}]*\}|#\{[^}]*\}|%\([^)]*\)/g,
@@ -25,66 +26,12 @@ const templateHighlight = ViewPlugin.fromClass(class {
   }
 }, { decorations: plugin => plugin.decorations });
 
-// Resolve local names against the instruction blocks that enclose this position.
-function bindingsAt(source: string, position: number, external: Record<string, string> = {}): Map<string, string> {
-  const scopes: Map<string, string>[] = [new Map([["input", "input"], ...Object.entries(external)])];
-  for (const range of templateRanges(source.slice(0, position))) {
-    if (range.kind !== "instruction" || range.to >= position) continue;
-    const code = unquoted(source.slice(range.from, range.to)).trim();
-    if (/^end\b/.test(code)) { if (scopes.length > 1) scopes.pop(); continue; }
-    const outer = (name: string) => {
-      for (let index = scopes.length - 1; index >= 0; index--) {
-        const path = scopes[index].get(name);
-        if (path) return path;
-      }
-      return undefined;
-    };
-    const loop = code.match(/^for-each\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s+([A-Za-z_]\w*)\s*$/);
-    if (loop) {
-      const [root, ...parts] = loop[1].split(".");
-      const base = outer(root);
-      scopes.push(new Map(base ? [[loop[2], [base, ...parts].join(".")]] : []));
-    } else if (/^(?:if|for-each-entry)\b/.test(code)) {
-      scopes.push(new Map());
-    }
-  }
-  return new Map(scopes.flatMap(scope => [...scope]));
-}
-
-function canonicalPath(path: string, bindings: Map<string, string>): string | undefined {
-  const [root, ...parts] = path.split(".");
-  const base = bindings.get(root);
-  return base ? [base, ...parts].join(".") : undefined;
-}
-
 function linkDecorations(view: EditorView, functions: ExplateFunction[], external: Record<string, string> = {}): DecorationSet {
   const source = view.state.doc.toString();
-  const decorations: Range<Decoration>[] = [];
-  const functionRanges = functionReferences(source, functions);
-  for (const reference of functionRanges) {
-    decorations.push(Decoration.mark({ class: "cm-function-link-inline",
-      attributes: { "data-function": reference.signature } }).range(reference.from, reference.to));
-  }
-  for (const range of templateRanges(source)) {
-    const code = unquoted(source.slice(range.from, range.to));
-    const bindings = bindingsAt(source, range.from - 2, external);
-    for (const match of code.matchAll(/\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\b/g)) {
-      const offset = match.index ?? 0;
-      if (code[offset - 1] === ".") continue;
-      const wordFrom = range.from + offset;
-      if (functionRanges.some(item => wordFrom >= item.from && wordFrom < item.to)) continue;
-      if (!canonicalPath(match[0], bindings)) continue;
-      let segmentFrom = range.from + offset;
-      const parts = match[0].split(".");
-      for (let index = 0; index < parts.length; index++) {
-        const segment = parts[index];
-        const path = canonicalPath(parts.slice(0, index + 1).join("."), bindings);
-        decorations.push(Decoration.mark({ class: "cm-path-link-inline",
-          attributes: { "data-path": path! } }).range(segmentFrom, segmentFrom + segment.length));
-        segmentFrom += segment.length + 1;
-      }
-    }
-  }
+  const decorations: Range<Decoration>[] = linksIn(source, functions, external).map(link => Decoration.mark({
+    class: link.path ? "cm-path-link-inline" : "cm-function-link-inline",
+    attributes: link.path ? { "data-path": link.path } : { "data-function": link.signature! }
+  }).range(link.from, link.to));
   return Decoration.set(decorations, true);
 }
 
@@ -126,7 +73,6 @@ const editorTheme = EditorView.theme({
 });
 
 const list = <T,>(value: Iterable<T> | null | undefined): T[] => value ? Array.from(value) : [];
-const element = (signature: string) => signature.match(/<([^,>]+)/)?.[1] ?? signature;
 
 function locateError(doc: string, message: string): Diagnostic[] {
   if (!message) return [];
@@ -164,31 +110,9 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
   };
 
   async function completions(context: CompletionContext) {
-    const before = context.state.doc.sliceString(0, context.pos);
-    const active = templateRanges(before).at(-1);
-    if (!active || active.to !== before.length) return null;
-    const code = unquoted(before.slice(active.from));
-    const path = code.match(/(?:^|[^\w.])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.([A-Za-z_]\w*)?$/);
-    const canonical = path && canonicalPath(path[1], bindingsAt(context.state.doc.toString(), active.from - 2, props.bindings));
-    if (path && canonical) {
-      let signature = props.rootType;
-      for (const part of canonical.split(".").slice(1)) {
-        const type = props.modelTypes?.find(item => item.signature === signature) ??
-          (signature && props.resolveType ? await props.resolveType(signature).catch(() => undefined) : undefined);
-        signature = element(list<ExplateProperty>(type?.properties).find(item => item.name === part)?.typeSignature ?? "");
-      }
-      const type = props.modelTypes?.find(item => item.signature === signature) ??
-        (signature && props.resolveType ? await props.resolveType(signature).catch(() => undefined) : undefined);
-      const options = list<ExplateProperty>(type?.properties).map(item => ({ label: item.name, type: "property", detail: item.typeSignature }));
-      return options.length ? { from: context.pos - (path[2]?.length ?? 0), options } : null;
-    }
-    const call = code.match(/^\s*\(?([\w-]*)$/);
-    if (call) {
-      const options = list(props.functions).filter(item => (active.kind === "instruction") === (item.kind === "instruction"))
-        .map(item => ({ label: item.name, type: "function", detail: item.exampleSyntax }));
-      return options.length ? { from: context.pos - call[1].length, options } : null;
-    }
-    return null;
+    const result = await completionAt(context.state.doc.toString(), context.pos, props.rootType,
+      list(props.modelTypes), list(props.functions), props.resolveType, props.bindings);
+    return result ?? null;
   }
 
   onMount(() => {

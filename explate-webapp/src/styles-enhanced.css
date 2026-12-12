@@ -517,6 +517,11 @@ header, .tabs, aside, :root[data-theme="light"] header, :root[data-theme="light"
 .wysiwyg-unit-chooser { display: inline-flex; gap: 2px; margin-left: 4px; border-left: 1px solid var(--border); padding-left: 7px; }
 .wysiwyg-editor > iframe { min-height: 0; flex: 1; width: 100%; border: 0; background: #fff; }
 .wysiwyg-message { color: #ef8896; font-size: 12px; padding: 7px 10px; }
+.wysiwyg-link-mark { position: absolute; z-index: 4; pointer-events: none; background: var(--accent); }
+.wysiwyg-completion { position: absolute; z-index: 5; width: min(390px, 85%); max-height: 250px; overflow: auto; padding: 4px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 7px; box-shadow: 0 12px 30px #0005; }
+.wysiwyg-completion button { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; padding: 6px 8px; border: 0; border-radius: 4px; text-align: left; background: transparent; color: var(--text); cursor: pointer; }
+.wysiwyg-completion button:hover, .wysiwyg-completion button:focus-visible { background: var(--accent-soft); }
+.wysiwyg-completion small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .type-glyph { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; flex: none; }
 .type-glyph svg { box-sizing: border-box; flex: none; }
 .type-glyph.enum { padding: 0; }

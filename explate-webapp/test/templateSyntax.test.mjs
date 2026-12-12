@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { build } from "esbuild";
 import { functionReferences, templateRanges } from "../src/templateSyntax.ts";
+
+const navigationBundle = await build({ entryPoints: [new URL("../src/templateNavigation.ts", import.meta.url).pathname],
+  bundle: true, format: "esm", platform: "node", write: false });
+const navigation = await import(`data:text/javascript;base64,${Buffer.from(navigationBundle.outputFiles[0].text).toString("base64")}`);
 
 const functions = [
   { name: "for-each", kind: "instruction", typeSignature: "instruction.ForEach" },
@@ -48,4 +53,17 @@ test("positions remain correct after supplementary Unicode characters", () => {
   const references = functionReferences(source, functions);
   assert.equal(references.length, 2);
   assert.equal(references[1].from, source.lastIndexOf("add"));
+});
+
+test("visible scaffold directives preserve loop bindings for links and completion", async () => {
+  const source = '<ul><li>%(for-each input.lines line promote: (ListItem scaffold: true))</li>'
+    + '<li>${line.product}</li><li>${line.}</li><li>%(end)</li></ul>';
+  const link = navigation.linksIn(source, []).find(item => source.slice(item.from, item.to) === "product");
+  assert.equal(link?.path, "input.lines.product");
+  const position = source.indexOf("line.}") + "line.".length;
+  const result = await navigation.completionAt(source, position, "Order", [
+    { signature: "Order", properties: [{ name: "lines", typeSignature: "List<OrderLine>" }] },
+    { signature: "OrderLine", properties: [{ name: "product", typeSignature: "string" }] }
+  ], []);
+  assert.equal(result?.options.find(item => item.label === "product")?.type, "property");
 });

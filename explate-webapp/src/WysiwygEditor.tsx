@@ -1,5 +1,8 @@
 import { createEffect, createSignal } from "solid-js";
 import { templateRanges } from "./templateSyntax";
+import { completionAt, linksIn, type TemplateCompletion, type TemplateLink } from "./templateNavigation";
+import { editableTextMap, textOffset, textRange } from "./editableTextMap";
+import type { ExplateFunction, ExplateType } from "@dev.hiconic/explate_explate-api-model";
 
 type Unit = "tr" | "td" | "li";
 
@@ -7,13 +10,21 @@ const blockTags = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "BODY", 
 
 export function WysiwygEditor(props: {
   value: string; onChange: (value: string) => void; theme: "dark" | "light";
+  rootType?: string; modelTypes: ExplateType[]; functions: ExplateFunction[];
+  resolveType?: (signature: string) => Promise<ExplateType>;
+  onJump?: (path: string) => void; onFunctionJump?: (signature: string) => void;
   label: (key: string) => string;
 }) {
+  let host!: HTMLDivElement;
   let frame!: HTMLIFrameElement;
   let currentSource = "";
   let selectedNode: Node | null = null;
+  let completionRequest = 0;
+  let hoveredLink: TemplateLink | undefined;
   const [selectedUnit, setSelectedUnit] = createSignal<Unit>();
   const [message, setMessage] = createSignal("");
+  const [completion, setCompletion] = createSignal<{ result: TemplateCompletion; to: number; left: number; top: number }>();
+  const [linkMark, setLinkMark] = createSignal<{ left: number; top: number; width: number; height: number }>();
 
   const doc = () => frame?.contentDocument;
   const unitAt = (node: Node | null, kind: Unit): HTMLElement | null => {
@@ -93,6 +104,80 @@ export function WysiwygEditor(props: {
     document.body.innerHTML = value;
     document.body.contentEditable = "true";
     currentSource = value;
+    setCompletion(undefined);
+    setLinkMark(undefined);
+  }
+
+  function point(range: Range) {
+    const rect = range.getBoundingClientRect();
+    const frameRect = frame.getBoundingClientRect();
+    const hostRect = host.getBoundingClientRect();
+    return { left: frameRect.left - hostRect.left + rect.left, top: frameRect.top - hostRect.top + rect.bottom };
+  }
+
+  async function updateCompletion() {
+    const document = doc();
+    const selection = document?.getSelection();
+    if (!document?.body || !selection?.rangeCount || !selection.isCollapsed || !selection.anchorNode) {
+      setCompletion(undefined); return;
+    }
+    const map = editableTextMap(document.body);
+    const to = textOffset(map, selection.anchorNode, selection.anchorOffset);
+    if (to === undefined) { setCompletion(undefined); return; }
+    const request = ++completionRequest;
+    const result = await completionAt(map.source, to, props.rootType, props.modelTypes, props.functions, props.resolveType);
+    if (request !== completionRequest) return;
+    if (!result) { setCompletion(undefined); return; }
+    const caret = selection.getRangeAt(0).cloneRange();
+    const anchor = point(caret);
+    setCompletion({ result, to,
+      left: Math.max(4, Math.min(anchor.left, host.clientWidth - Math.min(390, host.clientWidth * .85) - 4)),
+      top: anchor.top + 255 > host.clientHeight ? Math.max(4, anchor.top - 260) : anchor.top });
+  }
+
+  function accept(index: number) {
+    const active = completion();
+    const document = doc();
+    if (!active || !document?.body) return;
+    const option = active.result.options[index];
+    const range = textRange(document, editableTextMap(document.body), active.result.from, active.to);
+    if (!option || !range) return;
+    range.deleteContents();
+    const replacement = document.createTextNode(option.label);
+    range.insertNode(replacement);
+    range.setStartAfter(replacement);
+    range.collapse(true);
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    setCompletion(undefined);
+    emit();
+    document.body.focus();
+  }
+
+  function hoverLink(event: MouseEvent) {
+    const document = doc();
+    if (!document?.body || !(event.ctrlKey || event.metaKey)) {
+      hoveredLink = undefined; setLinkMark(undefined); return;
+    }
+    const position = document.caretPositionFromPoint?.(event.clientX, event.clientY);
+    const fallback = (document as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null })
+      .caretRangeFromPoint?.(event.clientX, event.clientY);
+    const node = position?.offsetNode ?? fallback?.startContainer;
+    const offset = position?.offset ?? fallback?.startOffset;
+    if (!node || offset === undefined) { hoveredLink = undefined; setLinkMark(undefined); return; }
+    const map = editableTextMap(document.body);
+    const at = textOffset(map, node, offset);
+    const link = at === undefined ? undefined : linksIn(map.source, props.functions).find(item => at >= item.from && at <= item.to);
+    if (!link) { hoveredLink = undefined; setLinkMark(undefined); return; }
+    const range = textRange(document, map, link.from, link.to);
+    if (!range) return;
+    hoveredLink = link;
+    const rect = range.getBoundingClientRect();
+    const frameRect = frame.getBoundingClientRect();
+    const hostRect = host.getBoundingClientRect();
+    setLinkMark({ left: frameRect.left - hostRect.left + rect.left,
+      top: frameRect.top - hostRect.top + rect.bottom - 2, width: rect.width, height: 2 });
   }
 
   function select() {
@@ -186,7 +271,7 @@ export function WysiwygEditor(props: {
   });
   createEffect(() => { if (doc()?.documentElement) doc()!.documentElement.dataset.theme = props.theme; });
 
-  return <div class="wysiwyg-editor">
+  return <div ref={host} class="wysiwyg-editor">
     <div class="wysiwyg-toolbar">
       <button title={props.label("wysiwygBold")} onPointerDown={event => event.preventDefault()} onClick={() => format("bold")}><strong>B</strong></button>
       <button title={props.label("wysiwygItalic")} onPointerDown={event => event.preventDefault()} onClick={() => format("italic")}><em>I</em></button>
@@ -210,9 +295,33 @@ export function WysiwygEditor(props: {
         load(props.value);
         document.addEventListener("selectionchange", select);
         document.body.addEventListener("input", emit);
-        document.body.addEventListener("click", select);
+        document.body.addEventListener("input", () => { void updateCompletion(); });
+        document.body.addEventListener("keyup", event => {
+          if (event.key === "Escape") setCompletion(undefined);
+          else if (event.key !== "Tab" && event.key !== "Enter") void updateCompletion();
+        });
+        document.body.addEventListener("keydown", event => {
+          if (completion() && (event.key === "Tab" || event.key === "Enter")) {
+            event.preventDefault(); accept(0);
+          }
+        });
+        document.body.addEventListener("mousemove", hoverLink);
+        document.body.addEventListener("mouseleave", () => { hoveredLink = undefined; setLinkMark(undefined); });
+        document.body.addEventListener("click", event => {
+          if (!(event.ctrlKey || event.metaKey) || !hoveredLink) return;
+          event.preventDefault();
+          if (hoveredLink.path) props.onJump?.(hoveredLink.path);
+          else if (hoveredLink.signature) props.onFunctionJump?.(hoveredLink.signature);
+        });
+        document.body.addEventListener("click", () => { select(); void updateCompletion(); });
         document.body.addEventListener("blur", emit, true);
       }}/>
+    {linkMark() && <div class="wysiwyg-link-mark" style={`left:${linkMark()!.left}px;top:${linkMark()!.top}px;width:${linkMark()!.width}px;height:${linkMark()!.height}px`}/>}
+    {completion() && <div class="wysiwyg-completion" style={`left:${completion()!.left}px;top:${completion()!.top}px`}>
+      {completion()!.result.options.slice(0, 12).map((option, index) => <button onPointerDown={event => event.preventDefault()} onClick={() => accept(index)}>
+        <span>{option.label}</span><small>{option.detail}</small>
+      </button>)}
+    </div>}
     {message() && <div class="wysiwyg-message">{message()}</div>}
   </div>;
 }
