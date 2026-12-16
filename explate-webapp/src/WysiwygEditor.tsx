@@ -25,6 +25,7 @@ export function WysiwygEditor(props: {
   let hoveredLink: TemplateLink | undefined;
   let imageTarget: HTMLImageElement | undefined;
   let imageRange: Range | undefined;
+  let tableRange: Range | undefined;
   let loopTarget: HTMLElement | null = null;
   const [selectedUnit, setSelectedUnit] = createSignal<Unit>();
   const [message, setMessage] = createSignal("");
@@ -33,6 +34,10 @@ export function WysiwygEditor(props: {
   const [imageEditing, setImageEditing] = createSignal(false);
   const [imageExpression, setImageExpression] = createSignal("");
   const [imageAlt, setImageAlt] = createSignal("");
+  const [tableEditing, setTableEditing] = createSignal(false);
+  const [tableRows, setTableRows] = createSignal(3);
+  const [tableColumns, setTableColumns] = createSignal(2);
+  const [tableHeader, setTableHeader] = createSignal(true);
   const [loopEditing, setLoopEditing] = createSignal(false);
   const [loopCollection, setLoopCollection] = createSignal("");
   const [loopItem, setLoopItem] = createSignal("item");
@@ -287,32 +292,55 @@ export function WysiwygEditor(props: {
   function insertTable() {
     const document = doc();
     const selection = document?.getSelection();
-    if (!document || !selection?.rangeCount) return;
-    const range = selection.getRangeAt(0);
-    if (!document.body.contains(range.startContainer)) return;
+    tableRange = selection?.rangeCount && document?.body.contains(selection.getRangeAt(0).startContainer)
+      ? selection.getRangeAt(0).cloneRange() : undefined;
+    setTableRows(3); setTableColumns(2); setTableHeader(true); setTableEditing(true);
+  }
+
+  function applyTable() {
+    const document = doc();
+    if (!document) return;
+    const rows = Math.max(1, Math.min(20, tableRows()));
+    const columns = Math.max(1, Math.min(12, tableColumns()));
     const table = document.createElement("table");
     const body = document.createElement("tbody");
+    if (tableHeader()) {
+      const head = document.createElement("thead");
+      const headerRow = document.createElement("tr");
+      for (let column = 0; column < columns; column++) {
+        const cell = document.createElement("th");
+        cell.textContent = `${props.label("wysiwygColumn")} ${column + 1}`;
+        headerRow.append(cell);
+      }
+      head.append(headerRow); table.append(head);
+    }
     table.append(body);
-    for (let row = 0; row < 2; row++) {
+    for (let row = 0; row < rows; row++) {
       const tr = document.createElement("tr");
-      for (let column = 0; column < 2; column++) {
+      for (let column = 0; column < columns; column++) {
         const cell = document.createElement("td");
         cell.append(document.createElement("br"));
         tr.append(cell);
       }
       body.append(tr);
     }
-    range.deleteContents();
-    range.insertNode(table);
-    const first = table.querySelector("td");
+    const range = tableRange;
+    if (range && document.body.contains(range.startContainer)) {
+      const element = range.startContainer.nodeType === 1 ? range.startContainer as Element : range.startContainer.parentElement;
+      const paragraph = element?.closest("p,h1,h2,h3,h4,h5,h6");
+      if (paragraph && document.body.contains(paragraph)) paragraph.after(table);
+      else { range.deleteContents(); range.insertNode(table); }
+    } else document.body.append(table);
+    const first = body.querySelector("td");
     if (first) {
       const caret = document.createRange();
       caret.selectNodeContents(first);
       caret.collapse(true);
-      selection.removeAllRanges();
-      selection.addRange(caret);
+      const selection = document.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(caret);
     }
-    emit();
+    tableRange = undefined; setTableEditing(false); emit();
   }
 
   function selectedCell(): HTMLTableCellElement | null {
@@ -325,8 +353,10 @@ export function WysiwygEditor(props: {
     const row = cell?.parentElement as HTMLTableRowElement | null;
     const table = row?.closest("table");
     if (!cell || !row || !table) return;
+    const scaffoldRow = (candidate: HTMLTableRowElement) => candidate.cells.length === 1
+      && candidate.cells[0].colSpan > 1 && candidate.cells[0].rowSpan === 1;
     if ((change === "column" || change === "deleteColumn") && Array.from(table.rows).some(sibling =>
-      Array.from(sibling.cells).some(part => part.colSpan !== 1 || part.rowSpan !== 1))) {
+      !scaffoldRow(sibling) && Array.from(sibling.cells).some(part => part.colSpan !== 1 || part.rowSpan !== 1))) {
       setMessage(props.label("wysiwygMergedCells")); return;
     }
     const index = cell.cellIndex;
@@ -339,9 +369,13 @@ export function WysiwygEditor(props: {
       }
       row.after(next);
     } else if (change === "deleteRow") {
+      if (row.textContent?.includes("%(") && scaffoldRow(row)) {
+        setMessage(props.label("wysiwygControlRow")); return;
+      }
       if (table.rows.length > 1) row.remove();
     } else if (change === "column") {
       for (const sibling of Array.from(table.rows)) {
+        if (scaffoldRow(sibling)) { sibling.cells[0].colSpan++; continue; }
         const original = sibling.cells[Math.min(index, sibling.cells.length - 1)];
         if (!original) continue;
         const fresh = original.cloneNode(false) as HTMLTableCellElement;
@@ -349,8 +383,11 @@ export function WysiwygEditor(props: {
         fresh.append(doc()!.createElement("br"));
         original.after(fresh);
       }
-    } else if (table.rows[0]?.cells.length > 1) {
-      for (const sibling of Array.from(table.rows)) sibling.cells[index]?.remove();
+    } else if (Array.from(table.rows).some(sibling => !scaffoldRow(sibling) && sibling.cells.length > 1)) {
+      for (const sibling of Array.from(table.rows)) {
+        if (scaffoldRow(sibling)) sibling.cells[0].colSpan--;
+        else sibling.cells[index]?.remove();
+      }
     }
     selectedNode = null; setInTable(false); setSelectedUnit(undefined); emit();
   }
@@ -421,6 +458,13 @@ export function WysiwygEditor(props: {
       <label>{props.label("wysiwygImageAlt")}<input value={imageAlt()} onInput={event => setImageAlt(event.currentTarget.value)}/></label>
       <button class="primary" onClick={applyImage}>{props.label("wysiwygApply")}</button>
       <button onClick={() => setImageEditing(false)}>{props.label("wysiwygCancel")}</button>
+    </div></Show>
+    <Show when={tableEditing()}><div class="wysiwyg-image-editor wysiwyg-table-editor">
+      <label>{props.label("wysiwygRows")}<input type="number" min="1" max="20" value={tableRows()} onInput={event => setTableRows(Number(event.currentTarget.value))}/></label>
+      <label>{props.label("wysiwygColumns")}<input type="number" min="1" max="12" value={tableColumns()} onInput={event => setTableColumns(Number(event.currentTarget.value))}/></label>
+      <label class="wysiwyg-table-header"><input type="checkbox" checked={tableHeader()} onChange={event => setTableHeader(event.currentTarget.checked)}/>{props.label("wysiwygHeaderRow")}</label>
+      <button class="primary" onClick={applyTable}>{props.label("wysiwygApply")}</button>
+      <button onClick={() => { tableRange = undefined; setTableEditing(false); }}>{props.label("wysiwygCancel")}</button>
     </div></Show>
     <Show when={loopEditing()}><div class="wysiwyg-image-editor">
       <label>{props.label("wysiwygLoopCollection")}<input value={loopCollection()} onInput={event => setLoopCollection(event.currentTarget.value)}/></label>

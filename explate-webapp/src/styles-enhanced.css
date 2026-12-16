@@ -597,6 +597,10 @@ header, .tabs, aside, :root[data-theme="light"] header, :root[data-theme="light"
 .wysiwyg-image-editor label { display: grid; gap: 4px; min-width: 150px; flex: 1; color: var(--muted); font-size: 12px; }
 .wysiwyg-image-editor label:first-child { flex: 3; }
 .wysiwyg-image-editor input { width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-raised); color: var(--text); padding: 6px 8px; font: 12px "JetBrains Mono Variable", monospace; }
+.wysiwyg-table-editor label { flex: 0 1 105px; min-width: 90px; }
+.wysiwyg-table-editor label:first-child { flex: 0 1 105px; }
+.wysiwyg-table-editor .wysiwyg-table-header { display: flex; align-items: center; gap: 8px; min-width: 150px; flex: 0 0 auto; padding-bottom: 7px; color: var(--text); }
+.wysiwyg-table-header input { width: auto; }
 .wysiwyg-link-mark { position: absolute; z-index: 4; pointer-events: none; background: var(--accent); }
 .wysiwyg-completion { position: absolute; z-index: 5; width: min(390px, 85%); max-height: 250px; overflow: auto; padding: 4px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 7px; box-shadow: 0 12px 30px #0005; }
 .wysiwyg-completion button { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; padding: 6px 8px; border: 0; border-radius: 4px; text-align: left; background: transparent; color: var(--text); cursor: pointer; }
