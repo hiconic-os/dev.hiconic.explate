@@ -1,5 +1,5 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
-import { BookOpen, Boxes, Braces, CalendarDays, ChevronRight, CircleDot, Code2, Copy, Download, FileCode2, FileText, Hash, ListOrdered, ListTree, Moon, Play, RotateCcw, Search, Sparkles, Sun, Tags, Type as TypeIcon, Upload, X } from "lucide-solid";
+import { BookOpen, Boxes, Braces, CalendarDays, ChevronDown, ChevronRight, CircleDot, Code2, Copy, Download, FileCode2, FileText, Hash, LayoutGrid, ListOrdered, ListTree, Moon, Play, RotateCcw, Search, Sparkles, Sun, Tags, Type as TypeIcon, Upload, X } from "lucide-solid";
 import type { ExplateEnumConstant, ExplateFunction, ExplateLocalizedText, ExplateProperty, ExplateType, ExplateUseCase } from "@dev.hiconic/explate_explate-api-model";
 import { connect, ExplateRequestError, type ExplateApi, type ExplateDiagnostic } from "./api";
 import { SourceEditor } from "./SourceEditor";
@@ -13,7 +13,7 @@ import { localizedFunctionDescription, localizedFunctionGuide } from "./function
 
 type Crumb = { label: string; signature: string; path?: string; property?: ExplateProperty };
 type PlayExample = { id: string; title: string; source: string; dialect: "classic" | "modern" };
-type View = { kind: "play" | "document" | "type" | "model" | "functions" | "instructions" | "declarations" | "function" | "guide" | "forms" | "form" | "defaults"; title: string; mode?: "source" | "visual"; signature?: string; path?: string; trail?: Crumb[]; property?: ExplateProperty; example?: PlayExample };
+type View = { kind: "overview" | "play" | "document" | "type" | "model" | "functions" | "instructions" | "declarations" | "function" | "guide" | "forms" | "form" | "defaults"; title: string; mode?: "source" | "visual"; signature?: string; path?: string; trail?: Crumb[]; property?: ExplateProperty; example?: PlayExample };
 const list = <T,>(value: Iterable<T> | null | undefined): T[] => value ? Array.from(value) : [];
 const shortType = (signature: string) => signature.replace(/(?:[\w$]+\.)+([\w$]+)/g, "$1");
 const typePackage = (signature: string) => signature.includes(".") ? signature.slice(0, signature.lastIndexOf(".") + 1) : "";
@@ -44,7 +44,7 @@ export function App() {
   const [api, setApi] = createSignal<ExplateApi>();
   const [cases, setCases] = createSignal<ExplateUseCase[]>([]);
   const [selected, setSelected] = createSignal<ExplateUseCase>();
-  const [views, setViews] = createSignal<View[]>([{ kind: "guide", title: "Guide" }]);
+  const [views, setViews] = createSignal<View[]>([{ kind: "overview", title: "Overview" }]);
   const [active, setActive] = createSignal(0);
   const [source, setSource] = createSignal("");
   const [syntaxDialect, setSyntaxDialect] = createSignal<"classic" | "modern">("modern");
@@ -61,6 +61,7 @@ export function App() {
   const [busy, setBusy] = createSignal(false);
   const [phase, setPhase] = createSignal("Connecting to demo…");
   const [sidebarWidth, setSidebarWidth] = createSignal(260);
+  const [tryExpanded, setTryExpanded] = createSignal(false);
   const [sourcePercent, setSourcePercent] = createSignal(50);
   const [propertyNameWidth, setPropertyNameWidth] = createSignal(0);
   const [propertyTypeWidth, setPropertyTypeWidth] = createSignal(0);
@@ -208,7 +209,7 @@ export function App() {
     editorTypeCache.clear();
     setSelected(useCase); setSource(saved?.source ?? useCase.exampleTemplate ?? ""); setHtml(saved?.html ?? ""); setSyntaxDialect("modern"); setType(undefined); setFunctions([]); setModelTypes([]); setBusy(false);
     setDocxBase64(""); setDocxName(""); if (pdfUrl()) URL.revokeObjectURL(pdfUrl()); setPdfUrl("");
-    setViews(saved?.views ?? [{ kind: "type", title: "input", signature: useCase.inputType, path: "input", trail: [{ label: "input", signature: useCase.inputType, path: "input" }] }]); setActive(saved?.active ?? 0); setError(""); setDiagnostics([]);
+    setViews(saved?.views ?? [{ kind: "overview", title: "Overview" }]); setActive(saved?.active ?? 0); setError(""); setDiagnostics([]);
     const restoredKind = current()?.kind;
     const restoredFilter = catalogFilters.get(`${useCase.useCaseId}:${restoredKind}`);
     setFilter(restoredFilter?.text ?? ""); setFunctionCategoryFilter(restoredFilter?.category ?? "all");
@@ -216,7 +217,7 @@ export function App() {
     await loadFunctions(useCase);
     void loadModelTypes(useCase);
     if (current()?.kind === "type") void loadType(current().signature!);
-    if (!saved) void loadType(useCase.inputType);
+    if (!saved) setTryExpanded(false);
   }
 
   function updateRoute(replace = false) {
@@ -311,6 +312,7 @@ export function App() {
   }
 
   function open(view: View, push = true) {
+    if (view.kind === "play" || view.kind === "document") setTryExpanded(true);
     if (view.kind === "play") {
       const mode = view.mode ?? "source";
       const example = view.example ?? playExamples(mode).find(item => item.id === (view.signature ?? "default")) ?? playExamples(mode)[0];
@@ -326,6 +328,11 @@ export function App() {
 
   function openCatalog(kind: "functions" | "instructions" | "declarations") {
     open({ kind, title: t(kind) });
+  }
+
+  function openInputType() {
+    const signature = selected()?.inputType;
+    if (signature) open({ kind: "type", title: "input", signature, path: "input", trail: [{ label: "input", signature, path: "input" }] });
   }
 
   function playKey(view: View) { return `${selected()?.useCaseId}:${view.mode ?? "source"}:${view.signature ?? "default"}`; }
@@ -571,22 +578,43 @@ export function App() {
     <Show when={error() && !accessIssue()}><div class="error"><strong>{t("error")}</strong><span>{error()}</span><button aria-label="Dismiss error" onClick={() => setError("")}><X size={17}/></button></div></Show>
     <Show when={accessIssue()}>{issue => <div class="access-overlay" role="dialog" aria-modal="true" aria-live="polite"><div class="access-card"><h2>{t(issue() === "session" ? "sessionRequired" : "accessDenied")}</h2><p>{t(issue() === "session" ? "sessionRequiredHelp" : "accessDeniedHelp")}</p><small>{error()}</small><div class="access-actions"><button onClick={() => { setAccessIssue(null); setError(""); void initialize(); }}>{t("retry")}</button><Show when={platformLoginUrl()}>{url => <a class="login" href={url()}>{t("platformLogin")}</a>}</Show></div></div></div>}</Show>
     <section class="workspace">
-      <aside style={`width:${sidebarWidth()}px`}><div class="eyebrow">{t("explore")}</div><h2>{selected() ? caseName(selected()) : phase()}</h2><p>{caseDescription(selected())}</p>
-        <div class="case-meta"><span>{t("inputModel")}</span><code title={selected()?.inputModel}>{selected()?.inputModel}</code><span>{t("inputType")}</span><code title={selected()?.inputType}>{shortType(selected()?.inputType ?? "")}</code><span>{t("projection")}</span><code>{selected()?.projectionType}{selected()?.documentPreviewAvailable ? " · docx → pdf" : ""}</code></div>
-        <button class="aside-action" onClick={() => { const signature = selected()?.inputType; if (signature) open({ kind: "type", title: "input", signature, path: "input", trail: [{ label: "input", signature, path: "input" }] }); }} disabled={!selected()}><ListTree size={17}/>{t("inputType")} <ChevronRight class="trailing" size={16}/></button>
+      <aside style={`width:${sidebarWidth()}px`}><h2>{selected() ? caseName(selected()) : phase()}</h2>
+        <button class="aside-action" onClick={() => open({ kind: "overview", title: t("overview") })} disabled={!selected()}><LayoutGrid size={17}/>{t("overview")} <ChevronRight class="trailing" size={16}/></button>
+        <div class="aside-section-label">{t("explore")}</div>
+        <button class="aside-action" onClick={openInputType} disabled={!selected()}><ListTree size={17}/>{t("inputType")} <ChevronRight class="trailing" size={16}/></button>
         <button class="aside-action" onClick={() => open({ kind: "model", title: t("model") })} disabled={!selected()}><ListTree size={17}/>{t("model")} <span class="count trailing">{modelTypes().length}</span></button>
         <button class="aside-action" onClick={() => openCatalog("functions")} disabled={!selected()}><Braces size={17}/>{t("functions")} <span class="count trailing">{functions().filter(item => item.kind === "function").length}</span></button>
         <button class="aside-action" onClick={() => openCatalog("instructions")} disabled={!selected()}><ListTree size={17}/>{t("instructions")} <span class="count trailing">{functions().filter(item => item.kind === "instruction").length}</span></button>
         <button class="aside-action" onClick={() => openCatalog("declarations")} disabled={!selected()}><Code2 size={17}/>{t("declarations")} <span class="count trailing">{functions().filter(item => item.kind === "declaration").length}</span></button>
         <button class="aside-action" onClick={() => open({ kind: "forms", title: t("templateForms") })}><Braces size={17}/>{t("templateForms")} <ChevronRight class="trailing" size={16}/></button>
-        <button class="aside-action" onClick={() => open({ kind: "play", mode: "source", title: t("htmlText") })} disabled={!selected()}><Code2 size={17}/>{t("htmlText")}</button>
-        <button class="aside-action" onClick={() => open({ kind: "play", mode: "visual", title: t("htmlVisual") })} disabled={!selected()}><Sparkles size={17}/>{t("htmlVisual")}</button>
         <button class="aside-action" onClick={() => open({ kind: "defaults", title: t("defaults") })} disabled={!selected()}><Tags size={17}/>{t("defaults")}</button>
-        <Show when={selected()?.documentPreviewAvailable}><button class="aside-action" onClick={() => open({ kind: "document", title: t("wordPreview") })}><FileText size={17}/>{t("wordPreview")}</button></Show>
+        <button class="aside-action try-toggle" aria-expanded={tryExpanded()} onClick={() => setTryExpanded(value => !value)} disabled={!selected()}><Play size={17}/>{t("try")}<ChevronDown class={`trailing ${tryExpanded() ? "expanded" : ""}`} size={16}/></button>
+        <Show when={tryExpanded()}><div class="aside-submenu">
+          <button class="aside-action" onClick={() => open({ kind: "play", mode: "source", title: t("htmlText") })}><Code2 size={17}/>{t("htmlText")}</button>
+          <button class="aside-action" onClick={() => open({ kind: "play", mode: "visual", title: t("htmlVisual") })}><Sparkles size={17}/>{t("htmlVisual")}</button>
+          <Show when={selected()?.documentPreviewAvailable}><button class="aside-action" onClick={() => open({ kind: "document", title: t("docx") })}><FileText size={17}/>{t("docx")}</button></Show>
+        </div></Show>
       </aside>
       <div class="splitter sidebar-splitter" role="separator" aria-label="Resize navigation" aria-orientation="vertical" onPointerDown={resizeSidebar}/>
       <section class="content">
-        <div class="tabs"><For each={views()}>{(view, index) => <div class={`tab ${active() === index() ? "active" : ""}`}><button onClick={() => { activate(index()); if (view.kind === "type") void loadType(view.signature!); updateRoute(); }}>{view.kind === "play" ? <Sparkles size={15}/> : view.kind === "document" ? <FileText size={15}/> : view.kind === "type" || view.kind === "model" || view.kind === "instructions" ? <ListTree size={15}/> : view.kind === "functions" || view.kind === "declarations" || view.kind === "function" || view.kind === "forms" || view.kind === "form" ? <Braces size={15}/> : <BookOpen size={15}/>}<span>{view.kind === "play" ? view.title : view.kind === "guide" ? t("guide") : view.kind === "model" ? t("model") : view.kind === "functions" ? t("functions") : view.kind === "instructions" ? t("instructions") : view.kind === "declarations" ? t("declarations") : view.kind === "forms" ? t("templateForms") : view.kind === "form" ? t(`templateForm_${view.signature}`) : view.kind === "defaults" ? t("defaults") : view.kind === "type" && view.path === "input" ? t("inputType") : view.title}</span></button><Show when={index() > 0}><button class="tab-close" aria-label={`Close ${view.title}`} onClick={() => close(index())}><X size={13}/></button></Show></div>}</For></div>
+        <div class="tabs"><For each={views()}>{(view, index) => <div class={`tab ${active() === index() ? "active" : ""}`}><button onClick={() => { activate(index()); if (view.kind === "type") void loadType(view.signature!); updateRoute(); }}>{view.kind === "overview" ? <LayoutGrid size={15}/> : view.kind === "play" ? <Sparkles size={15}/> : view.kind === "document" ? <FileText size={15}/> : view.kind === "type" || view.kind === "model" || view.kind === "instructions" ? <ListTree size={15}/> : view.kind === "functions" || view.kind === "declarations" || view.kind === "function" || view.kind === "forms" || view.kind === "form" ? <Braces size={15}/> : <BookOpen size={15}/>}<span>{view.kind === "overview" ? t("overview") : view.kind === "play" ? view.title : view.kind === "guide" ? t("guide") : view.kind === "model" ? t("model") : view.kind === "functions" ? t("functions") : view.kind === "instructions" ? t("instructions") : view.kind === "declarations" ? t("declarations") : view.kind === "forms" ? t("templateForms") : view.kind === "form" ? t(`templateForm_${view.signature}`) : view.kind === "defaults" ? t("defaults") : view.kind === "type" && view.path === "input" ? t("inputType") : view.title}</span></button><Show when={index() > 0}><button class="tab-close" aria-label={`Close ${view.title}`} onClick={() => close(index())}><X size={13}/></button></Show></div>}</For></div>
+        <Show when={current()?.kind === "overview"}><div class="detail case-overview">
+          <div class="eyebrow">{t("useCase")}</div><h2>{caseName(selected())}</h2><p class="case-overview-intro">{caseDescription(selected())}</p>
+          <div class="case-overview-meta"><div><span>{t("inputModel")}</span><code title={selected()?.inputModel}>{selected()?.inputModel}</code></div><div><span>{t("inputType")}</span><code title={selected()?.inputType}>{selected()?.inputType}</code></div><div><span>{t("projection")}</span><code>{selected()?.projectionType}{selected()?.documentPreviewAvailable ? " · DOCX → PDF" : ""}</code></div></div>
+          <h3>{t("explore")}</h3><div class="case-overview-cards">
+            <button onClick={openInputType}><ListTree size={21}/><strong>{t("inputType")}</strong><span>{shortType(selected()?.inputType ?? "")}</span></button>
+            <button onClick={() => open({ kind: "model", title: t("model") })}><Boxes size={21}/><strong>{t("model")}</strong><span>{t("modelTypes")}: {modelTypes().length}</span></button>
+            <button onClick={() => openCatalog("functions")}><Braces size={21}/><strong>{t("functions")}</strong><span>{functions().filter(item => item.kind === "function").length} {t("available")}</span></button>
+            <button onClick={() => openCatalog("instructions")}><ListTree size={21}/><strong>{t("instructions")}</strong><span>{functions().filter(item => item.kind === "instruction").length} {t("available")}</span></button>
+            <button onClick={() => open({ kind: "forms", title: t("templateForms") })}><Code2 size={21}/><strong>{t("templateForms")}</strong><span>{t("formExploreHint")}</span></button>
+            <button onClick={() => open({ kind: "defaults", title: t("defaults") })}><Tags size={21}/><strong>{t("defaults")}</strong><span>{selected()?.defaultLocale} · {selected()?.defaultZoneId}</span></button>
+          </div>
+          <h3>{t("try")}</h3><div class="case-overview-cards">
+            <button onClick={() => open({ kind: "play", mode: "source", title: t("htmlText") })}><Code2 size={21}/><strong>{t("htmlText")}</strong><span>{t("htmlTextHint")}</span></button>
+            <button onClick={() => open({ kind: "play", mode: "visual", title: t("htmlVisual") })}><Sparkles size={21}/><strong>{t("htmlVisual")}</strong><span>{t("htmlVisualHint")}</span></button>
+            <Show when={selected()?.documentPreviewAvailable}><button onClick={() => open({ kind: "document", title: t("docx") })}><FileText size={21}/><strong>{t("docx")}</strong><span>{t("docxHint")}</span></button></Show>
+          </div>
+        </div></Show>
         <Show when={current()?.kind === "forms" || current()?.kind === "form"}><TemplateForms dialect={syntaxDialect()} translate={t}
           selected={current()?.kind === "form" ? current()?.signature as TemplateForm : undefined}
           select={form => open({ kind: "form", title: t(`templateForm_${form}`), signature: form })}

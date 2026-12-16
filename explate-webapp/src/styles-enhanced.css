@@ -97,6 +97,24 @@ aside p { line-height: 1.65; color: #a4b5c8; }
 .aside-action svg { flex: none; color: #69cedc; }
 .aside-action .trailing { margin-left: auto; }
 .aside-action .count { color: #94abbf; font-size: 11px; }
+.aside-section-label { margin: 20px 9px 5px; color: var(--muted); font-size: 12px; font-weight: 700; }
+.try-toggle { margin-top: 12px; }
+.try-toggle .trailing { transition: transform .18s ease; }
+.try-toggle .trailing.expanded { transform: rotate(180deg); }
+.aside-submenu { margin: 0 0 8px 13px; padding-left: 9px; border-left: 1px solid var(--border); }
+.aside-submenu .aside-action { padding-block: 9px; font-weight: 500; }
+.case-overview { max-width: 1180px; width: 100%; }
+.case-overview-intro { max-width: 72ch; }
+.case-overview-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin: 22px 0 30px; }
+.case-overview-meta > div { min-width: 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); }
+.case-overview-meta span { display: block; margin-bottom: 5px; color: var(--muted); font-size: 12px; }
+.case-overview-meta code { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: 12px; }
+.case-overview-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.case-overview-cards button { display: grid; align-content: start; justify-items: start; gap: 8px; min-height: 120px; padding: 17px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); text-align: left; }
+.case-overview-cards button:hover { border-color: var(--accent); background: var(--surface-raised); }
+.case-overview-cards svg { color: var(--accent); }
+.case-overview-cards strong { font-size: 15px; }
+.case-overview-cards span { color: var(--muted); font-size: 12px; line-height: 1.4; }
 .aside-note { line-height: 1.65; padding: 12px; background: #162231; border: 1px solid #283b50; border-radius: 8px; }
 .splitter { flex: none; cursor: col-resize; touch-action: none; position: relative; }
 .splitter::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: #2b3a4d; transform: translateX(-50%); }
