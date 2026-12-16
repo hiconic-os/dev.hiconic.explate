@@ -31,6 +31,7 @@ export function WysiwygEditor(props: {
   const [selectedUnit, setSelectedUnit] = createSignal<Unit>();
   const [message, setMessage] = createSignal("");
   const [completion, setCompletion] = createSignal<{ result: TemplateCompletion; to: number; left: number; top: number }>();
+  const [completionIndex, setCompletionIndex] = createSignal(0);
   const [linkMark, setLinkMark] = createSignal<{ left: number; top: number; width: number; height: number }>();
   const [imageEditing, setImageEditing] = createSignal(false);
   const [imageExpression, setImageExpression] = createSignal("");
@@ -165,6 +166,7 @@ export function WysiwygEditor(props: {
     document.body.contentEditable = "true";
     document.body.spellcheck = false;
     currentSource = value;
+    completionRequest++;
     setCompletion(undefined);
     setLinkMark(undefined);
     selectedNode = null;
@@ -198,6 +200,7 @@ export function WysiwygEditor(props: {
     if (!result.options.length) { setCompletion(undefined); return; }
     const caret = selection.getRangeAt(0).cloneRange();
     const anchor = point(caret);
+    setCompletionIndex(0);
     setCompletion({ result, to,
       left: Math.max(4, Math.min(anchor.left, host.clientWidth - Math.min(390, host.clientWidth * .85) - 4)),
       top: anchor.top + 255 > host.clientHeight ? Math.max(4, anchor.top - 260) : anchor.top });
@@ -221,6 +224,18 @@ export function WysiwygEditor(props: {
     setCompletion(undefined);
     emit();
     document.body.focus();
+  }
+
+  function dismissCompletion() {
+    completionRequest++;
+    setCompletion(undefined);
+  }
+
+  function moveCompletion(direction: number) {
+    const count = completion()?.result.options.length ?? 0;
+    if (!count) return;
+    setCompletionIndex(index => (index + direction + count) % count);
+    requestAnimationFrame(() => host.querySelector(".wysiwyg-completion button.active")?.scrollIntoView({ block: "nearest" }));
   }
 
   function hoverLink(event: MouseEvent) {
@@ -576,18 +591,24 @@ export function WysiwygEditor(props: {
         load(props.value);
         document.addEventListener("selectionchange", select);
         document.body.addEventListener("input", emit);
-        document.body.addEventListener("input", () => { void updateCompletion(); });
+        document.body.addEventListener("input", () => {
+          if (completion()) void updateCompletion();
+          else completionRequest++;
+        });
         document.body.addEventListener("keyup", event => {
           if (event.key === "Control" || event.key === "Meta") clearHoveredLink();
-          if (event.key === "Escape") setCompletion(undefined);
-          else if (event.key !== "Tab" && event.key !== "Enter") void updateCompletion();
         });
         document.body.addEventListener("keydown", event => {
           if ((event.ctrlKey || event.metaKey) && event.code === "Space") {
             event.preventDefault(); void updateCompletion(); return;
           }
-          if (completion() && (event.key === "Tab" || event.key === "Enter")) {
-            event.preventDefault(); accept(0);
+          if (!completion()) return;
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault(); moveCompletion(event.key === "ArrowDown" ? 1 : -1);
+          } else if (event.key === "Tab" || event.key === "Enter") {
+            event.preventDefault(); accept(completionIndex());
+          } else if (event.key === "Escape") {
+            event.preventDefault(); dismissCompletion();
           }
         });
         document.body.addEventListener("mousemove", hoverLink);
@@ -607,15 +628,16 @@ export function WysiwygEditor(props: {
             setInTable(true);
             setSelectedUnit(previous => previous === "tr" ? previous : "td");
           } else select();
-          void updateCompletion();
+          dismissCompletion();
         });
         document.body.addEventListener("blur", emit, true);
       }}/>
     {linkMark() && <div class="wysiwyg-link-mark" style={`left:${linkMark()!.left}px;top:${linkMark()!.top}px;width:${linkMark()!.width}px;height:${linkMark()!.height}px`}/>}
-    {completion() && <div class="wysiwyg-completion" style={`left:${completion()!.left}px;top:${completion()!.top}px`}>
-      {completion()!.result.options.map((option, index) => <button onPointerDown={event => event.preventDefault()} onClick={() => accept(index)}>
+    {completion() && <div class="wysiwyg-completion" role="listbox" style={`left:${completion()!.left}px;top:${completion()!.top}px`}>
+      {completion()!.result.options.map((option, index) => <button role="option" aria-selected={completionIndex() === index} class={completionIndex() === index ? "active" : ""} onMouseEnter={() => setCompletionIndex(index)} onPointerDown={event => event.preventDefault()} onClick={() => accept(index)}>
         <span>{option.label}</span><small>{option.type === "member" ? `${props.label("memberFunctions")} · ${option.detail ?? ""}` : option.detail}</small>
       </button>)}
+      <div class="wysiwyg-completion-help">{props.label("wysiwygCompletionKeys")}</div>
     </div>}
     {message() && <div class="wysiwyg-message">{message()}</div>}
   </div>;

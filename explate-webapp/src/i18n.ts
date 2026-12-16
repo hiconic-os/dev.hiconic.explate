@@ -4,6 +4,17 @@ export const languages = {
 } as const;
 export type Language = keyof typeof languages;
 
+const completionHelp: Record<Language, string> = {
+  de: "↑↓ wählen · Enter/Tab übernehmen · Esc schließen",
+  en: "↑↓ select · Enter/Tab insert · Esc close",
+  pt: "↑↓ selecionar · Enter/Tab inserir · Esc fechar",
+  ru: "↑↓ выбрать · Enter/Tab вставить · Esc закрыть",
+  it: "↑↓ seleziona · Invio/Tab inserisci · Esc chiudi",
+  fr: "↑↓ choisir · Entrée/Tab insérer · Échap fermer",
+  sk: "↑↓ vybrať · Enter/Tab vložiť · Esc zavrieť",
+  es: "↑↓ elegir · Intro/Tab insertar · Esc cerrar"
+};
+
 const messages: Record<Language, Record<string, string>> = {
   en: {
     syntaxDialect: "Expression syntax", classicSyntax: "Classic syntax", modernSyntax: "Modern syntax (preview)",
@@ -68,6 +79,7 @@ export function detectLanguage(): Language {
   return browser in languages ? browser as Language : "en";
 }
 export function translate(language: Language, key: string): string {
+  if (key === "wysiwygCompletionKeys") return completionHelp[language];
   return navigationMessages[language][key] ?? accessMessages[language][key] ?? declarationMessages[language][key] ?? templateFormMessages[language]?.[key] ?? catalogMessages[language][key] ?? modernMessages[language]?.[key] ?? categoryMessages[language]?.[key] ?? wysiwygMessages[language]?.[key] ?? extendedGuide[language]?.[key] ?? guideDetails[language][key] ?? documentMessages[language][key] ?? additions[language][key] ?? messages[language][key] ?? navigationMessages.en[key] ?? accessMessages.en[key] ?? declarationMessages.en[key] ?? templateFormMessages.en?.[key] ?? catalogMessages.en[key] ?? modernMessages.en?.[key] ?? categoryMessages.en[key] ?? wysiwygMessages.en[key] ?? extendedGuide.en?.[key] ?? documentMessages.en[key] ?? additions.en[key] ?? messages.en[key] ?? key;
 }
 
