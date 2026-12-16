@@ -36,12 +36,12 @@ export class ExplateApi {
     const request = GetExplateFunctions.create(); request.useCaseId = useCaseId;
     return this.evaluate<ExplateFunctions>(request);
   }
-  html(useCaseId: string, source: string) {
-    const request = EvaluateExplateHtml.create(); request.useCaseId = useCaseId; request.source = source;
+  html(useCaseId: string, source: string, syntaxDialect: "classic" | "modern" = "classic") {
+    const request = EvaluateExplateHtml.create(); request.useCaseId = useCaseId; request.source = source; request.syntaxDialect = syntaxDialect;
     return this.evaluate<ExplateHtmlResult>(request);
   }
-  validate(useCaseId: string, source: string) {
-    const request = ValidateExplateHtml.create(); request.useCaseId = useCaseId; request.source = source;
+  validate(useCaseId: string, source: string, syntaxDialect: "classic" | "modern" = "classic") {
+    const request = ValidateExplateHtml.create(); request.useCaseId = useCaseId; request.source = source; request.syntaxDialect = syntaxDialect;
     return this.evaluate<boolean>(request);
   }
   document(useCaseId: string, docxBase64: string) {

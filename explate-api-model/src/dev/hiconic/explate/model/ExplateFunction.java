@@ -10,14 +10,34 @@ public interface ExplateFunction extends GenericEntity {
     String getName();
     void setName(String name);
 
+    /** Preferred operator notation when the selected dialect supports it. */
+    String getOperatorSymbol();
+    void setOperatorSymbol(String operatorSymbol);
+
     String getKind();
     void setKind(String kind);
+
+    String getCategory();
+    void setCategory(String category);
+
+    /** Overlapping catalog facets, including operator shape where applicable. */
+    java.util.List<String> getCategories();
+    void setCategories(java.util.List<String> categories);
+
+    java.util.List<String> getAliases();
+    void setAliases(java.util.List<String> aliases);
 
     String getEscapeSymbol();
     void setEscapeSymbol(String escapeSymbol);
 
     String getTypeSignature();
     void setTypeSignature(String typeSignature);
+
+    String getReceiverType();
+    void setReceiverType(String receiverType);
+
+    String getResultType();
+    void setResultType(String resultType);
 
     String getDescription();
     void setDescription(String description);
@@ -33,5 +53,40 @@ public interface ExplateFunction extends GenericEntity {
 
     java.util.List<ExplateProperty> getArguments();
     void setArguments(java.util.List<ExplateProperty> arguments);
+
+    /** Declared positional parameter order; named parameters remain available through arguments. */
+    java.util.List<String> getPositionalArguments();
+    void setPositionalArguments(java.util.List<String> positionalArguments);
+
+    /** Optional configured topology for syntax that differs from a regular call. */
+    ExplateSyntaxNode getSyntaxGraph();
+    void setSyntaxGraph(ExplateSyntaxNode syntaxGraph);
+
+    String getSyntaxGraphOrigin();
+    void setSyntaxGraphOrigin(String syntaxGraphOrigin);
+
+    ExplateSyntaxNode getArgumentGraph();
+    void setArgumentGraph(ExplateSyntaxNode argumentGraph);
+
+    boolean getOpensScope();
+    void setOpensScope(boolean opensScope);
+    boolean getBlockStart();
+    void setBlockStart(boolean blockStart);
+    boolean getAllowsDeclarations();
+    void setAllowsDeclarations(boolean allowsDeclarations);
+    boolean getAllowsBreak();
+    void setAllowsBreak(boolean allowsBreak);
+    boolean getAllowsContinue();
+    void setAllowsContinue(boolean allowsContinue);
+    Integer getBindingNameArgument();
+    void setBindingNameArgument(Integer bindingNameArgument);
+    Integer getBindingSourceArgument();
+    void setBindingSourceArgument(Integer bindingSourceArgument);
+    Integer getBindingBodyArgument();
+    void setBindingBodyArgument(Integer bindingBodyArgument);
+    String getBindingProjection();
+    void setBindingProjection(String bindingProjection);
+    String getBindingLifetime();
+    void setBindingLifetime(String bindingLifetime);
 
 }

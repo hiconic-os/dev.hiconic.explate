@@ -10,9 +10,10 @@ const blockTags = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "BODY", 
 
 export function WysiwygEditor(props: {
   value: string; onChange: (value: string) => void; theme: "dark" | "light";
+  dialect?: "classic" | "modern";
   rootType?: string; modelTypes: ExplateType[]; functions: ExplateFunction[];
   resolveType?: (signature: string) => Promise<ExplateType>;
-  onJump?: (path: string) => void; onFunctionJump?: (signature: string) => void;
+  onJump?: (path: string) => void; onFunctionJump?: (signature: string, name?: string, kind?: string) => void;
   label: (key: string) => string;
 }) {
   let host!: HTMLDivElement;
@@ -43,7 +44,7 @@ export function WysiwygEditor(props: {
     const markers: string[] = [];
     const protect = (nodes: Text[]) => {
       const source = nodes.map(node => node.data).join("");
-      const ranges = templateRanges(source).filter(range => range.to < source.length && source[range.to] === (range.kind === "output" ? "}" : ")"));
+      const ranges = templateRanges(source).filter(range => range.to < source.length && source[range.to] === (range.opening === "%(" ? ")" : "}"));
       const offsets: number[] = [];
       let offset = 0;
       for (const node of nodes) { offsets.push(offset); offset += node.data.length; }
@@ -126,7 +127,7 @@ export function WysiwygEditor(props: {
     const to = textOffset(map, selection.anchorNode, selection.anchorOffset);
     if (to === undefined) { setCompletion(undefined); return; }
     const request = ++completionRequest;
-    const result = await completionAt(map.source, to, props.rootType, props.modelTypes, props.functions, props.resolveType);
+    const result = await completionAt(map.source, to, props.rootType, props.modelTypes, props.functions, props.resolveType, {}, props.dialect ?? "classic");
     if (request !== completionRequest) return;
     if (!result) { setCompletion(undefined); return; }
     const caret = selection.getRangeAt(0).cloneRange();
@@ -169,7 +170,7 @@ export function WysiwygEditor(props: {
     if (!node || offset === undefined) { clearHoveredLink(); return; }
     const map = editableTextMap(document.body);
     const at = textOffset(map, node, offset);
-    const link = at === undefined ? undefined : linksIn(map.source, props.functions).find(item => at >= item.from && at <= item.to);
+    const link = at === undefined ? undefined : linksIn(map.source, props.functions, {}, props.dialect ?? "classic").find(item => at >= item.from && at <= item.to);
     if (!link) { clearHoveredLink(); return; }
     const range = textRange(document, map, link.from, link.to);
     if (!range) return;
@@ -320,7 +321,7 @@ export function WysiwygEditor(props: {
           if (!(event.ctrlKey || event.metaKey) || !hoveredLink) return;
           event.preventDefault();
           if (hoveredLink.path) props.onJump?.(hoveredLink.path);
-          else if (hoveredLink.signature) props.onFunctionJump?.(hoveredLink.signature);
+          else if (hoveredLink.signature) props.onFunctionJump?.(hoveredLink.signature, hoveredLink.functionName, hoveredLink.functionKind);
         });
         document.body.addEventListener("click", () => { select(); void updateCompletion(); });
         document.body.addEventListener("blur", emit, true);

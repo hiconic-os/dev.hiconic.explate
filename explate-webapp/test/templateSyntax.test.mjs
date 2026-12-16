@@ -6,18 +6,106 @@ import { functionReferences, templateRanges } from "../src/templateSyntax.ts";
 const navigationBundle = await build({ entryPoints: [new URL("../src/templateNavigation.ts", import.meta.url).pathname],
   bundle: true, format: "esm", platform: "node", write: false });
 const navigation = await import(`data:text/javascript;base64,${Buffer.from(navigationBundle.outputFiles[0].text).toString("base64")}`);
+const graphBundle = await build({ entryPoints: [new URL("../src/syntaxGraph.ts", import.meta.url).pathname],
+  bundle: true, format: "esm", platform: "node", write: false });
+const graph = await import(`data:text/javascript;base64,${Buffer.from(graphBundle.outputFiles[0].text).toString("base64")}`);
+const highlightBundle = await build({ entryPoints: [new URL("../src/highlightCode.ts", import.meta.url).pathname],
+  bundle: true, format: "esm", platform: "node", write: false });
+const code = await import(`data:text/javascript;base64,${Buffer.from(highlightBundle.outputFiles[0].text).toString("base64")}`);
+
+test("modeled graph topology renders without knowing a form name", () => {
+  const definition = { kind: "sequence", children: [
+    { kind: "terminal", label: "customForm" },
+    { kind: "optional", children: [{ kind: "slot", label: "value", target: "arguments" }] },
+    { kind: "repeat", children: [{ kind: "terminal", label: ";" }] }
+  ] };
+  const layout = graph.layoutSyntax(graph.modelSyntax(definition));
+  assert.deepEqual(layout.shapes.map(shape => shape.label), ["customForm", "value", ";"]);
+  assert.equal(layout.shapes.find(shape => shape.label === "value")?.target, "arguments");
+  assert.equal(layout.paths.some(path => path.includes("NaN")), false);
+  assert.deepEqual(graph.layoutSyntax(graph.templateFormGraph("output")).shapes.map(shape => shape.label),
+    ["${", "expression", "}"]);
+});
+
+test("highlighted examples retain copyable source text", () => {
+  const source = '<li>${formatNumber(input.total, "#,##0.00")}</li>\n#{comment}';
+  const tokens = code.highlightCode(source);
+  assert.equal(tokens.map(token => token.text).join(""), source);
+  for (const kind of ["tag", "marker", "call", "path", "string", "comment"])
+    assert.equal(tokens.some(token => token.kind === kind), true, kind);
+});
 
 const functions = [
-  { name: "for-each", kind: "instruction", typeSignature: "instruction.ForEach" },
-  { name: "if", kind: "instruction", typeSignature: "instruction.If" },
+  { name: "for-each", kind: "instruction", typeSignature: "instruction.ForEach", blockStart: true,
+    bindingNameArgument: 1, bindingSourceArgument: 0, bindingLifetime: "block" },
+  { name: "if", kind: "instruction", typeSignature: "instruction.If", blockStart: true },
+  { name: "let", kind: "instruction", typeSignature: "instruction.Var", blockStart: false },
+  { name: "const", kind: "instruction", typeSignature: "instruction.Var", blockStart: false },
+  { name: "for-each", kind: "function", typeSignature: "function.Each", opensScope: true,
+    bindingNameArgument: 1, bindingSourceArgument: 0, bindingBodyArgument: 2, bindingLifetime: "body" },
+  { name: "map", kind: "function", typeSignature: "function.Map", opensScope: true,
+    bindingNameArgument: 1, bindingSourceArgument: 0, bindingBodyArgument: 2, bindingLifetime: "body" },
+  { name: "let", kind: "function", typeSignature: "function.Bind",
+    bindingNameArgument: 0, bindingSourceArgument: 1, bindingLifetime: "remainder" },
+  { name: "block", kind: "function", typeSignature: "function.Block", allowsDeclarations: true },
   { name: "format-number", kind: "function", typeSignature: "function.FormatNumber" },
-  { name: "add", kind: "function", typeSignature: "function.Add" }
+  { name: "add", kind: "function", typeSignature: "function.Add", aliases: ["+"] },
+  { name: "le", kind: "function", typeSignature: "function.Le", aliases: ["<="] },
+  { name: "ne", kind: "function", typeSignature: "function.Ne", aliases: ["/="] }
 ];
 
 function links(source) {
   return functionReferences(source, functions).map(({ from, to, signature }) =>
     [source.slice(from, to), signature]);
 }
+
+test("references distinguish two forms backed by one model type", () => {
+  const source = '%(let x = "a") %(const y = "b")';
+  assert.deepEqual(functionReferences(source, functions, "modern").map(item => item.functionName), ["let", "const"]);
+});
+
+test("modern syntax links function calls without changing classic syntax", () => {
+  const source = '${add(2, add(input.quantity, 3)) | formatNumber(pattern: "#,##0")}';
+  assert.deepEqual(functionReferences(source, functions, "modern").map(item => source.slice(item.from, item.to)),
+    ["add", "add", "formatNumber"]);
+  assert.deepEqual(functionReferences(source, functions).map(item => source.slice(item.from, item.to)), []);
+});
+
+test("modern silent blocks remain one editor range with nested braces", () => {
+  const source = '%{ for (line of input.lines) { emit(line.product); } }';
+  const ranges = templateRanges(source);
+  assert.equal(ranges.length, 1);
+  assert.equal(ranges[0].opening, "%{");
+  assert.equal(ranges[0].to, source.length - 1);
+  assert.deepEqual(functionReferences(source, [{ name: "emit", kind: "function", typeSignature: "function.Emit" }], "modern")
+    .map(item => source.slice(item.from, item.to)), ["emit"]);
+  assert.deepEqual(functionReferences(source, functions, "modern").filter(item => item.signature === "function.Each")
+    .map(item => source.slice(item.from, item.to)), ["for"]);
+});
+
+test("modern template declarations keep navigable aliases across template sections", () => {
+  const source = '%(const customer = input.customer) ${customer.address.street}';
+  const street = source.indexOf("customer.address.street");
+  assert.equal(navigation.bindingsAt(source, street, functions, {}, "modern").get("customer"), "input.customer");
+  assert.equal(navigation.linksIn(source, functions, {}, "modern")
+    .find(item => item.from === street)?.path, "input.customer");
+});
+
+test("modern for links its form, declaration and body path without leaking the binding", async () => {
+  const source = '%{ for (line of input.lines) { emit(line.product); } } ${line.product}';
+  const links = navigation.linksIn(source, functions, {}, "modern");
+  const declaration = source.indexOf("line of");
+  const product = source.indexOf("line.product") + "line.".length;
+  assert.equal(links.find(item => item.from === source.indexOf("for"))?.signature, "function.Each");
+  assert.equal(links.find(item => item.from === declaration)?.path, "input.lines");
+  assert.equal(links.find(item => item.from === product)?.path, "input.lines.product");
+  assert.equal(links.find(item => item.from === source.lastIndexOf("line.product")), undefined);
+  const completion = await navigation.completionAt(source, product, "Order", [
+    { signature: "Order", properties: [{ name: "lines", typeSignature: "List<OrderLine>" }] },
+    { signature: "OrderLine", properties: [{ name: "product", typeSignature: "string" }] }
+  ], functions, undefined, {}, "modern");
+  assert.equal(completion?.options.find(item => item.label === "product")?.type, "property");
+});
 
 test("links nested functions and block instructions at their exact source positions", () => {
   const source = '%(for-each input.lines line)\n${(format-number (add line.quantity 1) "#,##0.00")}\n%(if line.active)';
@@ -55,15 +143,107 @@ test("positions remain correct after supplementary Unicode characters", () => {
   assert.equal(references[1].from, source.lastIndexOf("add"));
 });
 
+test("recognizes symbolic function aliases inside expression blocks", () => {
+  assert.deepEqual(links("${((let n 2) (+ n 3))}"), [["let", "function.Bind"], ["+", "function.Add"]]);
+  assert.deepEqual(links("${(<= 2 3)}${(/= 2 3)}"), [["<=", "function.Le"], ["/=", "function.Ne"]]);
+});
+
+test("offers function completion inside nested expressions", async () => {
+  const source = "${((let n 2) (ad";
+  const result = await navigation.completionAt(source, source.length, undefined, [], functions);
+  assert.equal(result?.options.find(item => item.label === "add")?.type, "function");
+  const symbolic = "${(if (<";
+  const symbolicResult = await navigation.completionAt(symbolic, symbolic.length, undefined, [], functions);
+  assert.equal(symbolicResult?.options.find(item => item.label === "<=")?.type, "function");
+});
+
+test("expression loop variables keep their model path for links and completion", async () => {
+  const source = "${(for-each input.lines line line.product)}";
+  const link = navigation.linksIn(source, functions).find(item => source.slice(item.from, item.to) === "product");
+  assert.equal(link?.path, "input.lines.product");
+  const position = source.indexOf("line.product") + "line.".length;
+  const result = await navigation.completionAt(source, position, "Order", [
+    { signature: "Order", properties: [{ name: "lines", typeSignature: "List<OrderLine>" }] },
+    { signature: "OrderLine", properties: [{ name: "product", typeSignature: "string" }] }
+  ], functions);
+  assert.equal(result?.options.find(item => item.label === "product")?.type, "property");
+});
+
+test("modern loop declarations retain the collection path", () => {
+  for (const qualifier of ["let", "const"]) {
+    const source = `%{ for (${qualifier} line of input.lines) { emit(line.product); } }`;
+    const link = navigation.linksIn(source, functions, "modern").find(item => source.slice(item.from, item.to) === "product");
+    assert.equal(link?.path, "input.lines.product");
+  }
+});
+
+test("let paths are navigable only while their lexical block is open", async () => {
+  const source = "${((let customer input.customer) customer.address.street)}";
+  const street = source.indexOf("customer.address.street") + "customer.address.".length;
+  const link = navigation.linksIn(source, functions).find(item => item.from === street);
+  assert.equal(link?.path, "input.customer.address.street");
+  const completion = await navigation.completionAt(source, street, "Order", [
+    { signature: "Order", properties: [{ name: "customer", typeSignature: "Customer" }] },
+    { signature: "Customer", properties: [{ name: "address", typeSignature: "Address" }] },
+    { signature: "Address", properties: [{ name: "street", typeSignature: "string" }] }
+  ], functions);
+  assert.equal(completion?.options.find(item => item.label === "street")?.type, "property");
+  const outside = "${((let customer input.customer) customer.address)} ${customer.address}";
+  const last = outside.lastIndexOf("customer.address");
+  assert.equal(navigation.linksIn(outside, functions).find(item => item.from === last), undefined);
+});
+
+test("nested expression loop bindings do not leak beyond the loop", () => {
+  const source = "${((for-each input.lines line line.product) line.product)}";
+  const first = source.indexOf("line.product");
+  const second = source.lastIndexOf("line.product");
+  const links = navigation.linksIn(source, functions);
+  assert.equal(links.find(item => item.from === first + "line.".length)?.path, "input.lines.product");
+  assert.equal(links.find(item => item.from === second), undefined);
+});
+
+test("a differently named form gets its binding behavior from the catalog", () => {
+  const custom = [{ name: "iterate", kind: "function", typeSignature: "custom.Iterate", opensScope: true,
+    bindingNameArgument: 1, bindingSourceArgument: 0, bindingBodyArgument: 2, bindingLifetime: "body" }];
+  const source = "${(iterate input.lines item item.product)}";
+  const product = source.indexOf("item.product") + "item.".length;
+  assert.equal(navigation.linksIn(source, custom).find(item => item.from === product)?.path,
+    "input.lines.product");
+});
+
+test("let bindings inside an expression loop resolve through the loop variable", () => {
+  const source = "${(for-each input.lines line ((let product line.product) product.name))}";
+  const name = source.indexOf("product.name") + "product.".length;
+  assert.equal(navigation.linksIn(source, functions).find(item => item.from === name)?.path,
+    "input.lines.product.name");
+});
+
 test("visible scaffold directives preserve loop bindings for links and completion", async () => {
   const source = '<ul><li>%(for-each input.lines line promote: (ListItem scaffold: true))</li>'
     + '<li>${line.product}</li><li>${line.}</li><li>%(end)</li></ul>';
-  const link = navigation.linksIn(source, []).find(item => source.slice(item.from, item.to) === "product");
+  const link = navigation.linksIn(source, functions).find(item => source.slice(item.from, item.to) === "product");
   assert.equal(link?.path, "input.lines.product");
   const position = source.indexOf("line.}") + "line.".length;
   const result = await navigation.completionAt(source, position, "Order", [
     { signature: "Order", properties: [{ name: "lines", typeSignature: "List<OrderLine>" }] },
     { signature: "OrderLine", properties: [{ name: "product", typeSignature: "string" }] }
-  ], []);
+  ], functions);
   assert.equal(result?.options.find(item => item.label === "product")?.type, "property");
+});
+
+test("directive bindings follow catalog metadata rather than directive names", () => {
+  const custom = [{ name: "iterate", kind: "instruction", typeSignature: "custom.Iterate", blockStart: true,
+    bindingNameArgument: 1, bindingSourceArgument: 0, bindingLifetime: "block" }];
+  const source = "%(iterate input.lines item)${item.product}%(end)";
+  const product = source.indexOf("item.product") + "item.".length;
+  assert.equal(navigation.linksIn(source, custom).find(item => item.from === product)?.path,
+    "input.lines.product");
+});
+
+test("modern instruction names use lower camel case and preserve their binding", () => {
+  const source = "%(forEach(input.lines, line))${line.product}%(end)";
+  const links = navigation.linksIn(source, functions, {}, "modern");
+  assert.equal(links.find(item => item.from === source.indexOf("forEach"))?.signature, "instruction.ForEach");
+  assert.equal(links.find(item => item.from === source.indexOf("line)"))?.path, "input.lines");
+  assert.equal(links.find(item => item.from === source.indexOf("product"))?.path, "input.lines.product");
 });

@@ -24,6 +24,9 @@ import dev.hiconic.explate.demo.model.OrderStatus;
 import dev.hiconic.explate.demo.processing.GreetingEvaluator;
 import dev.hiconic.explate.model.ExplateLocalizedText;
 import dev.hiconic.template.api.TemplateFactories;
+import dev.hiconic.template.api.MemberFunctionTypes;
+import dev.hiconic.template.model.core.MemberFunctionDefinition;
+import dev.hiconic.template.api.TemplateSyntaxDialect;
 import dev.hiconic.template.model.core.TemplateNode;
 import hiconic.rx.module.api.wire.RxModuleContract;
 
@@ -40,41 +43,122 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                 .derive(registry -> registry.registerVdEvaluator(Greeting.T, new GreetingEvaluator()))
                 .inputCmdResolver(inputCmd)
                 .expertCmdResolver(expertCmd);
+        var modernFactory = TemplateFactories.html()
+                .derive(registry -> {
+                    registry.registerVdEvaluator(Greeting.T, new GreetingEvaluator());
+                    MemberFunctionDefinition summary = MemberFunctionDefinition.T.create();
+                    summary.setFunctionId("demo.order.summary"); summary.setName("summary");
+                    summary.setReceiverType(MemberFunctionTypes.exact(Order.T.getTypeSignature()));
+                    summary.setResultType(MemberFunctionTypes.exact("string"));
+                    summary.setParameters(List.of());
+                    summary.setReceiverProperty("receiver");
+                    summary.setDescription("A short label for an order, provided by the demo entity expert.");
+                    registry.registerMemberFunction(dev.hiconic.explate.demo.model.OrderSummary.T, summary,
+                            (context, call) -> com.braintribe.gm.model.reason.Maybe.complete(
+                                    "Order " + call.getReceiver().getNumber()));
+                })
+                .inputCmdResolver(inputCmd)
+                .expertCmdResolver(expertCmd)
+                .syntaxDialect(TemplateSyntaxDialect.MODERN);
 
         explate.registry().register(new ExplateUseCaseDefinition(
                 "sample-order", "Sample order", "Explore a customer, nested address, line items and a demo greeting function.",
                 "receipt", Order.T, "html", factory, inputCmd, expertCmd,
                 this::exampleOrder,
-                "<article>\n  <h1>Order ${input.number}</h1>\n  <p>${(greeting input.customer.firstName)}</p>\n  <p>${input.customer.address.street}, ${input.customer.address.city}</p>\n  <ul>\n    <li>%(for-each input.lines line)</li>\n    <li>${line.quantity} × ${line.product}</li>\n    <li>%(end)</li>\n  </ul>\n</article>",
+                """
+                <article>
+                  <h1>Order ${input.number}</h1>
+                  <p>${(greeting input.customer.firstName)}</p>
+                  <p>${input.customer.address.street}, ${input.customer.address.city}</p>
+                  <ul>
+                    <li>%(for-each input.lines line)</li>
+                    <li>${line.quantity} × ${line.product}</li>
+                    <li>%(end)</li>
+                  </ul>
+                </article>
+                """.strip(),
                 functionHelp("input.customer.firstName", "input.lines"), translations("sample-order")));
+        explate.registry().register(new ExplateUseCaseDefinition(
+                "modern-language", "Modern language", "Explore operators, scoped bindings, conditions, loops and a silent language block.",
+                "code", Order.T, "html", modernFactory, inputCmd, expertCmd,
+                this::exampleOrder,
+                """
+                <article>
+                  <h1>Order ${input.number}</h1>
+                  <p>${greeting(input.customer.firstName)}</p>
+                  <p>Entity member: ${input.summary()}</p>
+                  <p>Arithmetic and precedence: ${2 + 3 * 4}</p>
+                  <p>String concatenation: ${"Order " + input.number}</p>
+                  <p>Conditional: ${input.total > 20 ? "High value" : "Standard"}</p>
+                  <p>Scoped constant: ${const bonus = 3; bonus + 2}</p>
+                  <p>Loop: %{
+                    for (const line of input.lines) {
+                      emit(line.product);
+                      emit(" ");
+                    }
+                  }</p>
+                  <h2>Template instruction</h2>
+                  <ul>
+                    <li>%(forEach(input.lines, line))</li>
+                    <li>${line.quantity} × ${line.product}</li>
+                    <li>%(end)</li>
+                  </ul>
+                </article>
+                """.strip(),
+                functionHelp("input.customer.firstName", "input.lines", true), translations("modern-language")));
         explate.registry().register(new ExplateUseCaseDefinition(
                 "visual-order", "Visual order", "Edit a table and a list visually, then repeat their rows and items from the order model.",
                 "layout", Order.T, "html", factory, inputCmd, expertCmd,
                 this::exampleOrder,
-                "<article><h1>Order ${input.number}</h1><p>${input.customer.firstName} ${input.customer.lastName}</p>"
-                        + "<table><thead><tr><th>Product</th><th>Quantity</th></tr></thead><tbody>"
-                        + "<tr><td colspan=\"2\">%(for-each input.lines line promote: (Row scaffold: true))</td></tr>"
-                        + "<tr><td>${line.product}</td><td>${line.quantity}</td></tr>"
-                        + "<tr><td colspan=\"2\">%(end)</td></tr>"
-                        + "</tbody></table><ul><li>%(for-each input.lines line)</li>"
-                        + "<li>${line.product}</li><li>%(end)</li></ul></article>",
+                """
+                <article>
+                  <h1>Order ${input.number}</h1>
+                  <p>${input.customer.firstName} ${input.customer.lastName}</p>
+                  <table>
+                    <thead><tr><th>Product</th><th>Quantity</th></tr></thead>
+                    <tbody>
+                      <tr><td colspan="2">%(for-each input.lines line promote: (Row scaffold: true))</td></tr>
+                      <tr><td>${line.product}</td><td>${line.quantity}</td></tr>
+                      <tr><td colspan="2">%(end)</td></tr>
+                    </tbody>
+                  </table>
+                  <ul>
+                    <li>%(for-each input.lines line)</li>
+                    <li>${line.product}</li>
+                    <li>%(end)</li>
+                  </ul>
+                </article>
+                """.strip(),
                 functionHelp("input.customer.firstName", "input.lines"), translations("visual-order")));
         explate.registry().register(new ExplateUseCaseDefinition(
                 "customer-letter", "Customer letter", "Use the same model from the customer's perspective.",
                 "mail", Customer.T, "html", factory, inputCmd, expertCmd,
                 () -> exampleOrder().getCustomer(),
-                "<article>\n  <h1>${(greeting input.firstName)}</h1>\n  <p>${input.firstName} ${input.lastName}</p>\n  <p>${input.address.street}<br>${input.address.city}</p>\n</article>",
+                """
+                <article>
+                  <h1>${(greeting input.firstName)}</h1>
+                  <p>${input.firstName} ${input.lastName}</p>
+                  <p>${input.address.street}<br>${input.address.city}</p>
+                </article>
+                """.strip(),
                 functionHelp("input.firstName", null), translations("customer-letter")));
         explate.registry().register(new ExplateUseCaseDefinition(
                 "line-label", "Line label", "Explore a line item independently of the order.",
                 "tag", OrderLine.T, "html", factory, inputCmd, expertCmd,
                 () -> exampleOrder().getLines().get(0),
-                "<article>\n  <h1>${input.product}</h1>\n  <p>Quantity: ${input.quantity}</p>\n  <p>Unit price: ${input.unitPrice}</p>\n</article>",
+                """
+                <article>
+                  <h1>${input.product}</h1>
+                  <p>Quantity: ${input.quantity}</p>
+                  <p>Unit price: ${input.unitPrice}</p>
+                </article>
+                """.strip(),
                 functionHelp("input.product", null), translations("line-label")));
     }
 
     private List<ExplateLocalizedText> translations(String id) {
         return switch (id) {
+            case "modern-language" -> List.of(tr("de", "Neue Sprache", "Operatoren, lokale Bindungen, Bedingungen, Schleifen und stille Sprachblöcke ausprobieren."));
             case "visual-order" -> List.of(
                     tr("de", "Visuelle Bestellung", "Bearbeite Tabelle und Liste visuell und wiederhole Zeilen und Einträge aus dem Bestellmodell."),
                     tr("pt", "Pedido visual", "Edite a tabela e a lista visualmente e repita linhas e itens do modelo."),
@@ -120,16 +204,21 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
     }
 
     private Map<String, ExplateFunctionHelp> functionHelp(String namePath, String linesPath) {
+        return functionHelp(namePath, linesPath, false);
+    }
+
+    private Map<String, ExplateFunctionHelp> functionHelp(String namePath, String linesPath, boolean modern) {
         Map<String, ExplateFunctionHelp> help = new HashMap<>();
         help.put(Greeting.T.getTypeSignature(), new ExplateFunctionHelp(
                 "The demo module supplies this evaluator. It converts the given text into a greeting; it does not change the input.",
-                "<p>Hello from the example:</p>\n<p>${(greeting " + namePath + ")}</p>"));
+                "<p>Hello from the example:</p>\n<p>" + (modern ? "${greeting(" + namePath + ")}" : "${(greeting " + namePath + ")}") + "</p>"));
         help.put(dev.hiconic.template.model.core.instr.ForEach.T.getTypeSignature(), new ExplateFunctionHelp(
                 "The iterable is evaluated once. Its elements are bound to the named variable inside the block. The variable is not available after end.",
-                linesPath == null ? null : "<ul>\n  <li>%(for-each " + linesPath + " line)</li>\n  <li>${line.product}</li>\n  <li>%(end)</li>\n</ul>"));
+                linesPath == null ? null : "<ul>\n  <li>" + (modern ? "%(forEach(" + linesPath + ", line))" : "%(for-each " + linesPath + " line)") + "</li>\n  <li>${line.product}</li>\n  <li>%(end)</li>\n</ul>"));
         help.put(dev.hiconic.template.model.core.vd.Add.T.getTypeSignature(), new ExplateFunctionHelp(
                 "Arithmetic addition returns a value. It does not mutate a collection.",
-                "<p>Two plus three: ${(add 2 3)}</p>\n<p>Ten plus five: ${(add 10 5)}</p>"));
+                modern ? "<p>Two plus three: ${2 + 3}</p>\n<p>Ten plus five: ${10 + 5}</p>"
+                        : "<p>Two plus three: ${(add 2 3)}</p>\n<p>Ten plus five: ${(add 10 5)}</p>"));
         help.put(dev.hiconic.template.model.core.instr.Add.T.getTypeSignature(), new ExplateFunctionHelp(
                 "Collection mutation inserts a value into the target collection. This instruction does not render text directly.", null));
         return help;

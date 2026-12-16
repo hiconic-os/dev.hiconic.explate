@@ -1,6 +1,9 @@
-export type TemplateRange = { from: number; to: number; kind: "output" | "instruction" };
-export type FunctionReference = { from: number; to: number; signature: string };
-export type KnownFunction = { name: string; kind: string; typeSignature: string };
+export type TemplateRange = { from: number; to: number; kind: "output" | "instruction"; opening: "${" | "%(" | "%{" };
+export type FunctionReference = { from: number; to: number; signature: string; functionName: string; functionKind: string };
+export type KnownFunction = { name: string; kind: string; typeSignature: string; aliases?: Iterable<string> | null };
+
+export const modernName = (name: string): string =>
+  name.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase()).replace(/^([A-Z])/, letter => letter.toLowerCase());
 
 function isEscaped(source: string, index: number): boolean {
   let backslashes = 0;
@@ -40,12 +43,12 @@ export function templateRanges(source: string): TemplateRange[] {
   const result: TemplateRange[] = [];
   for (let index = 0; index < source.length - 1; index++) {
     const opening = source.slice(index, index + 2);
-    if (opening !== "${" && opening !== "%(" && opening !== "#{") continue;
+    if (opening !== "${" && opening !== "%(" && opening !== "%{" && opening !== "#{") continue;
     if (isEscaped(source, index)) continue;
     const kind = opening === "${" ? "output" : "instruction";
     const from = index + 2;
     const end = markerEnd(source, from, opening === "%(" ? ")" : "}");
-    if (opening !== "#{") result.push({ from, to: end < 0 ? source.length : end, kind });
+    if (opening !== "#{") result.push({ from, to: end < 0 ? source.length : end, kind, opening });
     if (end < 0) break;
     index = end;
   }
@@ -68,22 +71,30 @@ export function unquoted(source: string): string {
   }).join("");
 }
 
-export function functionReferences(source: string, functions: KnownFunction[]): FunctionReference[] {
-  const known = new Map(functions.map(item => [`${item.kind}:${item.name}`, item.typeSignature]));
+export function functionReferences(source: string, functions: KnownFunction[], dialect: "classic" | "modern" = "classic"): FunctionReference[] {
+  const known = new Map(functions.flatMap(item =>
+    [item.name, ...Array.from(item.aliases ?? []), ...(dialect === "modern" ? [modernName(item.name)] : [])]
+      .map(name => [`${item.kind}:${name}`, item] as const)));
+  if (dialect === "modern" && !known.has("function:for") && known.has("function:for-each"))
+    known.set("function:for", known.get("function:for-each")!);
   const result: FunctionReference[] = [];
   for (const range of templateRanges(source)) {
     const code = unquoted(source.slice(range.from, range.to));
     const add = (name: string, offset: number, kind: "function" | "instruction") => {
-      const signature = known.get(`${kind}:${name}`);
-      if (signature) result.push({ from: range.from + offset, to: range.from + offset + name.length, signature });
+      const item = known.get(`${kind}:${name}`);
+      if (item) result.push({ from: range.from + offset, to: range.from + offset + name.length,
+        signature: item.typeSignature, functionName: item.name, functionKind: item.kind });
     };
-    if (range.kind === "instruction") {
+    if (range.opening === "%(") {
       const directive = /^\s*([A-Za-z_][\w-]*)/.exec(code);
       if (directive) add(directive[1], directive[0].length - directive[1].length, "instruction");
     }
-    for (const call of code.matchAll(/\(\s*([A-Za-z_][\w-]*)/g)) {
+    for (const call of code.matchAll(/\(\s*([A-Za-z_][\w-]*|<=|>=|\/=|[+\-*/=<>])/g)) {
       add(call[1], (call.index ?? 0) + call[0].length - call[1].length, "function");
     }
+    if (dialect === "modern" && range.opening !== "%(")
+      for (const call of code.matchAll(/\b([A-Za-z_][\w-]*)\s*\(/g))
+        add(call[1], call.index ?? 0, "function");
   }
   return result;
 }

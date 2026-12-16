@@ -16,6 +16,10 @@ public interface EvaluateExplateHtml extends ExplateRequest {
     String getSource();
     void setSource(String source);
 
+    /** Optional expression syntax: classic (default) or modern. */
+    String getSyntaxDialect();
+    void setSyntaxDialect(String syntaxDialect);
+
     @Override
     EvalContext<ExplateHtmlResult> eval(Evaluator<ServiceRequest> evaluator);
 }

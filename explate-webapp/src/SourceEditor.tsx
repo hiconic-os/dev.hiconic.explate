@@ -1,49 +1,87 @@
 import { createEffect, onCleanup, onMount } from "solid-js";
-import { EditorView, Decoration, MatchDecorator, ViewPlugin, keymap, type DecorationSet } from "@codemirror/view";
+import { EditorView, Decoration, ViewPlugin, keymap, type DecorationSet } from "@codemirror/view";
 import { StateEffect, type Range } from "@codemirror/state";
 import { syntaxHighlighting, HighlightStyle } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { basicSetup } from "codemirror";
 import { html } from "@codemirror/lang-html";
 import { acceptCompletion, autocompletion, type CompletionContext } from "@codemirror/autocomplete";
+import { indentMore, indentLess } from "@codemirror/commands";
 import { setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import type { ExplateFunction, ExplateType } from "@dev.hiconic/explate_explate-api-model";
 import type { ExplateDiagnostic } from "./api";
-import { templateRanges } from "./templateSyntax";
+import { functionReferences, templateRanges, unquoted } from "./templateSyntax";
 import { completionAt, linksIn } from "./templateNavigation";
 
-const templateMatcher = new MatchDecorator({
-  regexp: /\$\{[^}]*\}|#\{[^}]*\}|%\([^)]*\)/g,
-  decoration: match => Decoration.mark({ class: match[0].startsWith("${") ? "cm-template-output" :
-    match[0].startsWith("#{") ? "cm-template-comment" : "cm-template-instruction" })
-});
-
-const templateHighlight = ViewPlugin.fromClass(class {
-  decorations;
-  constructor(view: EditorView) { this.decorations = templateMatcher.createDeco(view); }
-  update(update: import("@codemirror/view").ViewUpdate) {
-    this.decorations = templateMatcher.updateDeco(update, this.decorations);
-  }
-}, { decorations: plugin => plugin.decorations });
-
-function linkDecorations(view: EditorView, functions: ExplateFunction[], external: Record<string, string> = {}): DecorationSet {
+function templateDecorations(view: EditorView, dialect: "classic" | "modern", functions: ExplateFunction[]): DecorationSet {
   const source = view.state.doc.toString();
-  const decorations: Range<Decoration>[] = linksIn(source, functions, external).map(link => Decoration.mark({
+  const marks: Range<Decoration>[] = [];
+  for (const range of templateRanges(source)) {
+    const className = range.kind === "output" ? "cm-template-output" : "cm-template-instruction";
+    if (dialect === "modern" && range.opening !== "%(") {
+      marks.push(Decoration.mark({ class: className }).range(range.from - 2, range.from));
+      if (range.to < source.length) marks.push(Decoration.mark({ class: className }).range(range.to, range.to + 1));
+      const code = unquoted(source.slice(range.from, range.to));
+      for (const pipe of code.matchAll(/\|(?!\|)/g)) {
+        const from = range.from + (pipe.index ?? 0);
+        marks.push(Decoration.mark({ class: "cm-modern-pipe" }).range(from, from + 1));
+      }
+      for (const name of code.matchAll(/\b([A-Za-z_]\w*)\s*:/g)) {
+        const from = range.from + (name.index ?? 0);
+        marks.push(Decoration.mark({ class: "cm-modern-named" }).range(from, from + name[1].length));
+      }
+      for (const keyword of code.matchAll(/\b(?:let|const|for|of|while|repeat|if|else|switch|case|default|true|false|null)\b/g)) {
+        const from = range.from + (keyword.index ?? 0);
+        marks.push(Decoration.mark({ class: "cm-modern-keyword" }).range(from, from + keyword[0].length));
+      }
+      for (const operator of code.matchAll(/&&|\|\||==|!=|<=|>=|[+*/<>!?=:-]/g)) {
+        const from = range.from + (operator.index ?? 0);
+        marks.push(Decoration.mark({ class: "cm-modern-operator" }).range(from, from + operator[0].length));
+      }
+      for (const number of code.matchAll(/\b\d+(?:\.\d+)?\b/g)) {
+        const from = range.from + (number.index ?? 0);
+        marks.push(Decoration.mark({ class: "cm-modern-number" }).range(from, from + number[0].length));
+      }
+    } else marks.push(Decoration.mark({ class: className }).range(range.from - 2, Math.min(source.length, range.to + 1)));
+  }
+  if (dialect === "modern") for (const reference of functionReferences(source, functions, dialect))
+    marks.push(Decoration.mark({ class: "cm-modern-call" }).range(reference.from, reference.to));
+  for (const comment of source.matchAll(/#\{[^}]*\}/g))
+    marks.push(Decoration.mark({ class: "cm-template-comment" })
+      .range(comment.index ?? 0, (comment.index ?? 0) + comment[0].length));
+  return Decoration.set(marks, true);
+}
+
+function templateHighlight(dialect: () => "classic" | "modern", functions: () => ExplateFunction[]) {
+  return ViewPlugin.fromClass(class {
+    decorations;
+    constructor(view: EditorView) { this.decorations = templateDecorations(view, dialect(), functions()); }
+    update(update: import("@codemirror/view").ViewUpdate) {
+      if (update.docChanged || update.transactions.some(transaction => transaction.effects.some(effect => effect.is(refreshLinks))))
+        this.decorations = templateDecorations(update.view, dialect(), functions());
+    }
+  }, { decorations: plugin => plugin.decorations });
+}
+
+function linkDecorations(view: EditorView, functions: ExplateFunction[], external: Record<string, string> = {}, dialect: "classic" | "modern" = "classic"): DecorationSet {
+  const source = view.state.doc.toString();
+  const decorations: Range<Decoration>[] = linksIn(source, functions, external, dialect).map(link => Decoration.mark({
     class: link.path ? "cm-path-link-inline" : "cm-function-link-inline",
-    attributes: link.path ? { "data-path": link.path } : { "data-function": link.signature! }
+    attributes: link.path ? { "data-path": link.path } : { "data-function": link.signature!,
+      "data-function-name": link.functionName ?? "", "data-function-kind": link.functionKind ?? "" }
   }).range(link.from, link.to));
   return Decoration.set(decorations, true);
 }
 
 const refreshLinks = StateEffect.define<void>();
 
-function linkHighlight(functions: () => ExplateFunction[], bindings: () => Record<string, string>) {
+function linkHighlight(functions: () => ExplateFunction[], bindings: () => Record<string, string>, dialect: () => "classic" | "modern") {
   return ViewPlugin.fromClass(class {
     decorations: DecorationSet;
-    constructor(view: EditorView) { this.decorations = linkDecorations(view, functions(), bindings()); }
+    constructor(view: EditorView) { this.decorations = linkDecorations(view, functions(), bindings(), dialect()); }
     update(update: import("@codemirror/view").ViewUpdate) {
       if (update.docChanged || update.transactions.some(transaction => transaction.effects.some(effect => effect.is(refreshLinks))))
-        this.decorations = linkDecorations(update.view, functions(), bindings());
+        this.decorations = linkDecorations(update.view, functions(), bindings(), dialect());
     }
   }, { decorations: plugin => plugin.decorations });
 }
@@ -69,7 +107,13 @@ const editorTheme = EditorView.theme({
   "&.cm-focused": { outline: "none" },
   ".cm-template-output": { color: "var(--cm-output)", fontWeight: "600" },
   ".cm-template-comment": { color: "var(--cm-comment)", fontStyle: "italic" },
-  ".cm-template-instruction": { color: "var(--cm-instruction)", fontWeight: "600" }
+  ".cm-template-instruction": { color: "var(--cm-instruction)", fontWeight: "600" },
+  ".cm-modern-call": { color: "var(--cm-instruction)", fontWeight: "600" },
+  ".cm-modern-pipe": { color: "var(--cm-keyword)", fontWeight: "700" },
+  ".cm-modern-named": { color: "var(--cm-attribute)" },
+  ".cm-modern-keyword": { color: "var(--cm-keyword)", fontWeight: "600" },
+  ".cm-modern-operator": { color: "var(--cm-keyword)" },
+  ".cm-modern-number": { color: "var(--cm-string)" }
 });
 
 const list = <T,>(value: Iterable<T> | null | undefined): T[] => value ? Array.from(value) : [];
@@ -95,10 +139,11 @@ function locateError(doc: string, message: string): Diagnostic[] {
 }
 
 export function SourceEditor(props: { value: string; onChange: (value: string) => void; theme: "dark" | "light"; error: string;
+  dialect?: "classic" | "modern";
   diagnostics: ExplateDiagnostic[]; rootType?: string; modelTypes?: ExplateType[]; functions?: ExplateFunction[];
   bindings?: Record<string, string>;
   resolveType?: (signature: string) => Promise<ExplateType>; onJump?: (path: string) => void;
-  onFunctionJump?: (signature: string) => void }) {
+  onFunctionJump?: (signature: string, name?: string, kind?: string) => void }) {
   let host!: HTMLDivElement;
   let view: EditorView | undefined;
   let pointerInside = false;
@@ -111,7 +156,7 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
 
   async function completions(context: CompletionContext) {
     const result = await completionAt(context.state.doc.toString(), context.pos, props.rootType,
-      list(props.modelTypes), list(props.functions), props.resolveType, props.bindings);
+      list(props.modelTypes), list(props.functions), props.resolveType, props.bindings, props.dialect ?? "classic");
     return result ?? null;
   }
 
@@ -121,9 +166,12 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
     view = new EditorView({
       doc: props.value,
       parent: host,
-      extensions: [basicSetup, html(), syntaxHighlighting(colors), templateHighlight,
-        linkHighlight(() => list(props.functions), () => props.bindings ?? {}), editorTheme,
-        autocompletion({ override: [completions] }), keymap.of([{ key: "Tab", run: acceptCompletion }]),
+      extensions: [basicSetup, html(), syntaxHighlighting(colors), templateHighlight(() => props.dialect ?? "classic", () => list(props.functions)),
+        linkHighlight(() => list(props.functions), () => props.bindings ?? {}, () => props.dialect ?? "classic"), editorTheme,
+        autocompletion({ override: [completions] }), keymap.of([
+          { key: "Tab", run: view => acceptCompletion(view) || indentMore(view) },
+          { key: "Shift-Tab", run: indentLess },
+        ]),
         EditorView.domEventHandlers({
           pointermove: event => { pointerInside = true; host.classList.toggle("mod-link", event.ctrlKey || event.metaKey); return false; },
           pointerleave: () => { pointerInside = false; host.classList.remove("mod-link"); return false; },
@@ -133,9 +181,10 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
             const path = target.closest<HTMLElement>(".cm-path-link-inline")?.dataset.path;
             if (path) props.onJump?.(path);
             else {
-              const signature = target.closest<HTMLElement>(".cm-function-link-inline")?.dataset.function;
+              const functionLink = target.closest<HTMLElement>(".cm-function-link-inline");
+              const signature = functionLink?.dataset.function;
               if (!signature) return false;
-              props.onFunctionJump?.(signature);
+              props.onFunctionJump?.(signature, functionLink?.dataset.functionName, functionLink?.dataset.functionKind);
             }
             event.preventDefault(); return true;
           }
@@ -154,7 +203,7 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
   });
 
   createEffect(() => {
-    props.functions; props.bindings;
+    props.functions; props.bindings; props.dialect;
     view?.dispatch({ effects: refreshLinks.of() });
   });
 

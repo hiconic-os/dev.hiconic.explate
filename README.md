@@ -21,6 +21,19 @@ catalog API.
 
 Build the artifacts with `hc install` in dependency order, ending with
 `explate-demo-app`. Then run `explate-demo-app/dist/application/bin/run` and
-open `http://localhost:8080/explate/`. The demo currently offers one sample
-order with nested properties, line items, a custom greeting value descriptor,
-and editable HTML evaluation. It uses no external services or database.
+open `http://localhost:8080/explate/`. The demo offers several views of an
+order model, including the modern language, visual editing, a customer letter,
+and a line item. It has nested properties, line items, a custom greeting
+function, and editable HTML evaluation. It uses no external services or database.
+# Memberfunktionen in Explate
+
+In der modernen Ausdruckssyntax zeigt das Typdetail neben Properties auch die
+Memberfunktionen, die für den reflektierten Typ registriert sind. Ein Klick öffnet
+die Signatur mit Empfänger, Argumenten und Ergebnistyp. Die Quelle ist dieselbe
+`MemberFunctionDefinition`-Registratur, die Parser und Auswertung verwenden;
+Entity-Typen können dort eigene Funktionen anmelden. Der globale Funktionskatalog
+enthält diese typgebundenen Funktionen nicht.
+
+Die Demo `Modern language` registriert `Order.summary()` als Beispiel für einen
+Entity-Member. String, Zahlen, Listen, Sets und Maps erhalten die Standard-Member
+aus `StandardMemberFunctions`.

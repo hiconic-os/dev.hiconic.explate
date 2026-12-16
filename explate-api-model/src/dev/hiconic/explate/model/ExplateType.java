@@ -34,4 +34,7 @@ public interface ExplateType extends GenericEntity {
     java.util.List<ExplateEnumConstant> getEnumConstants();
     void setEnumConstants(java.util.List<ExplateEnumConstant> enumConstants);
 
+    java.util.List<ExplateFunction> getMemberFunctions();
+    void setMemberFunctions(java.util.List<ExplateFunction> memberFunctions);
+
 }
