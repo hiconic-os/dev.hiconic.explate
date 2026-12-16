@@ -147,6 +147,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         result.setProjectionType(definition.projectionType());
         result.setDocumentPreviewAvailable(registry.documentProjection(definition.id()) != null);
         result.setExampleTemplate(definition.exampleTemplate());
+        result.setVisualExampleTemplate(definition.visualExampleTemplate());
         result.setSyntaxDialect(definition.templateFactory().syntaxDialect().name().toLowerCase(Locale.ROOT));
         result.setExampleInput(new JsonStreamMarshaller().encode(definition.exampleInput().get()));
         var defaults = definition.templateFactory().evaluationDefaults();

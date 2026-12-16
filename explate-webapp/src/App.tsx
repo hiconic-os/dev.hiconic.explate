@@ -13,7 +13,7 @@ import { localizedFunctionDescription, localizedFunctionGuide } from "./function
 
 type Crumb = { label: string; signature: string; path?: string; property?: ExplateProperty };
 type PlayExample = { id: string; title: string; source: string; dialect: "classic" | "modern" };
-type View = { kind: "play" | "document" | "type" | "model" | "functions" | "instructions" | "declarations" | "function" | "guide" | "forms" | "form" | "defaults"; title: string; signature?: string; path?: string; trail?: Crumb[]; property?: ExplateProperty; example?: PlayExample };
+type View = { kind: "play" | "document" | "type" | "model" | "functions" | "instructions" | "declarations" | "function" | "guide" | "forms" | "form" | "defaults"; title: string; mode?: "source" | "visual"; signature?: string; path?: string; trail?: Crumb[]; property?: ExplateProperty; example?: PlayExample };
 const list = <T,>(value: Iterable<T> | null | undefined): T[] => value ? Array.from(value) : [];
 const shortType = (signature: string) => signature.replace(/(?:[\w$]+\.)+([\w$]+)/g, "$1");
 const typePackage = (signature: string) => signature.includes(".") ? signature.slice(0, signature.lastIndexOf(".") + 1) : "";
@@ -47,7 +47,6 @@ export function App() {
   const [views, setViews] = createSignal<View[]>([{ kind: "guide", title: "Guide" }]);
   const [active, setActive] = createSignal(0);
   const [source, setSource] = createSignal("");
-  const [editorMode, setEditorMode] = createSignal<"source" | "visual">(new URLSearchParams(location.search).get("mode") === "visual" ? "visual" : "source");
   const [syntaxDialect, setSyntaxDialect] = createSignal<"classic" | "modern">("modern");
   const [html, setHtml] = createSignal("");
   const [docxBase64, setDocxBase64] = createSignal("");
@@ -148,9 +147,11 @@ export function App() {
     });
   });
   const positionalIndex = (name: string) => list<string>(activeFunction()?.positionalArguments).indexOf(name);
-  const playExamples = createMemo<PlayExample[]>(() => {
+  const playExamples = (mode: "source" | "visual"): PlayExample[] => {
     const useCase = selected();
     if (!useCase) return [];
+    if (mode === "visual") return [{ id: "default", title: t("useCaseExample"), dialect: "modern",
+      source: useCase.visualExampleTemplate ?? "<article><h1>Template</h1><p>Text</p></article>" }];
     const modern: PlayExample[] = [
       { id: "strings", title: t("exampleStrings"), dialect: "modern", source: `<article>\n  <h2>Strings</h2>\n  <p>Literal: ${'${"Hello, " + "world!"}'}</p>\n  <p>Number: ${'${"Items: " + 3}'}</p>\n  <p>Function: ${'${concat("Hello", " ", "Ada")}'}</p>\n</article>` },
       { id: "blocks", title: t("exampleBlocks"), dialect: "modern", source: `<article>\n  <p>${'${const label = "Order"; label + " ready"}'}</p>\n  <p>${'${3 > 2 ? "yes" : "no"}'}</p>\n</article>` },
@@ -165,7 +166,7 @@ export function App() {
         source: item.exampleTemplate!, dialect: "modern" as const,
       })),
     ];
-  });
+  };
 
   onMount(() => { void initialize(); window.addEventListener("popstate", restoreRoute); });
   onCleanup(() => { window.removeEventListener("popstate", restoreRoute); if (validationTimer) clearTimeout(validationTimer); if (pdfUrl()) URL.revokeObjectURL(pdfUrl()); });
@@ -228,8 +229,10 @@ export function App() {
     for (const key of ["type", "path", "example"]) url.searchParams.delete(key);
     if (view?.kind === "play" && view.signature) url.searchParams.set("example", view.signature);
     else if (view?.signature) url.searchParams.set("type", view.signature);
+    if (view?.kind === "play" && view.mode === "visual") url.searchParams.set("mode", "visual");
+    else url.searchParams.delete("mode");
     if (view?.path) url.searchParams.set("path", view.path);
-    const state = { caseId: chosen.useCaseId, view: view && { kind: view.kind, title: view.title,
+    const state = { caseId: chosen.useCaseId, view: view && { kind: view.kind, title: view.title, mode: view.mode,
       signature: view.signature, path: view.path, trail: view.trail,
       property: view.property && { name: view.property.name, typeSignature: view.property.typeSignature, declaringType: view.property.declaringType,
         description: view.property.description, mandatory: view.property.mandatory,
@@ -243,6 +246,7 @@ export function App() {
     const saved = history.state?.caseId === selected()?.useCaseId ? history.state?.view as View | undefined : undefined;
     const kind = params.get("view") as View["kind"] | null;
     const view = saved ?? (kind ? { kind, title: kind === "type" ? shortType(params.get("type") ?? "") : kind,
+      mode: kind === "play" ? (params.get("mode") === "visual" ? "visual" as const : "source" as const) : undefined,
       signature: (kind === "play" ? params.get("example") : params.get("type")) ?? undefined,
       path: params.get("path") ?? undefined } : undefined);
     if (!view || (view.kind === "type" && !view.signature)) return;
@@ -273,18 +277,9 @@ export function App() {
 
   function restoreRoute() {
     const params = new URLSearchParams(location.search);
-    setEditorMode(params.get("mode") === "visual" ? "visual" : "source");
     const chosen = cases().find(item => item.useCaseId === params.get("case"));
     if (chosen && chosen.useCaseId !== selected()?.useCaseId) void choose(chosen, false);
     restoreViewFromUrl();
-  }
-
-  function chooseEditorMode(mode: "source" | "visual") {
-    setEditorMode(mode);
-    const url = new URL(location.href);
-    if (mode === "visual") url.searchParams.set("mode", "visual");
-    else url.searchParams.delete("mode");
-    history.replaceState(history.state, "", url);
   }
 
   async function loadModelTypes(useCase: ExplateUseCase) {
@@ -317,10 +312,12 @@ export function App() {
 
   function open(view: View, push = true) {
     if (view.kind === "play") {
-      const example = view.example ?? playExamples().find(item => item.id === (view.signature ?? "default")) ?? playExamples()[0];
-      view = { ...view, title: example?.title ?? view.title, signature: example?.id ?? "default", example };
+      const mode = view.mode ?? "source";
+      const example = view.example ?? playExamples(mode).find(item => item.id === (view.signature ?? "default")) ?? playExamples(mode)[0];
+      view = { ...view, mode, title: view.signature && view.signature !== "default" ? example?.title ?? view.title : view.title,
+        signature: example?.id ?? "default", example };
     }
-    const existing = views().findIndex(item => item.kind === view.kind && item.signature === view.signature && item.path === view.path);
+    const existing = views().findIndex(item => item.kind === view.kind && item.mode === view.mode && item.signature === view.signature && item.path === view.path);
     if (existing >= 0) activate(existing);
     else { const index = views().length; setViews(items => [...items, view]); activate(index); }
     if (view.kind === "type") void loadType(view.signature!);
@@ -331,7 +328,7 @@ export function App() {
     open({ kind, title: t(kind) });
   }
 
-  function playKey(view: View) { return `${selected()?.useCaseId}:${view.signature ?? "default"}`; }
+  function playKey(view: View) { return `${selected()?.useCaseId}:${view.mode ?? "source"}:${view.signature ?? "default"}`; }
   function savePlay() {
     const view = current();
     if (view?.kind === "play") playStates.set(playKey(view), { source: source(), html: html(), dialect: syntaxDialect() });
@@ -351,7 +348,7 @@ export function App() {
     }
     if (view?.kind === "play") {
       const saved = playStates.get(playKey(view));
-      setSource(saved?.source ?? view.example?.source ?? selected()?.exampleTemplate ?? "");
+      setSource(saved?.source ?? view.example?.source ?? playExamples(view.mode ?? "source")[0]?.source ?? "");
       setSyntaxDialect("modern");
       setHtml(saved?.html ?? "");
       setError(""); setDiagnostics([]);
@@ -582,7 +579,8 @@ export function App() {
         <button class="aside-action" onClick={() => openCatalog("instructions")} disabled={!selected()}><ListTree size={17}/>{t("instructions")} <span class="count trailing">{functions().filter(item => item.kind === "instruction").length}</span></button>
         <button class="aside-action" onClick={() => openCatalog("declarations")} disabled={!selected()}><Code2 size={17}/>{t("declarations")} <span class="count trailing">{functions().filter(item => item.kind === "declaration").length}</span></button>
         <button class="aside-action" onClick={() => open({ kind: "forms", title: t("templateForms") })}><Braces size={17}/>{t("templateForms")} <ChevronRight class="trailing" size={16}/></button>
-        <button class="aside-action" onClick={() => open({ kind: "play", title: t("try") })} disabled={!selected()}><Play size={17}/>{t("try")}</button>
+        <button class="aside-action" onClick={() => open({ kind: "play", mode: "source", title: t("htmlText") })} disabled={!selected()}><Code2 size={17}/>{t("htmlText")}</button>
+        <button class="aside-action" onClick={() => open({ kind: "play", mode: "visual", title: t("htmlVisual") })} disabled={!selected()}><Sparkles size={17}/>{t("htmlVisual")}</button>
         <button class="aside-action" onClick={() => open({ kind: "defaults", title: t("defaults") })} disabled={!selected()}><Tags size={17}/>{t("defaults")}</button>
         <Show when={selected()?.documentPreviewAvailable}><button class="aside-action" onClick={() => open({ kind: "document", title: t("wordPreview") })}><FileText size={17}/>{t("wordPreview")}</button></Show>
       </aside>
@@ -596,8 +594,8 @@ export function App() {
           openFunctions={() => openCatalog("functions")} openInstructions={() => openCatalog("instructions")}/></Show>
         <Show when={current()?.kind === "document"}><div class="detail document-preview"><div class="eyebrow">{t("wordPreview")}</div><h2>{t("wordPreview")}</h2><p>{t("wordHelp")}</p><div class="document-controls"><label class="subtle icon-button upload-label"><Upload size={16}/>{docxName() || t("chooseDocx")}<input type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={event => void selectDocument(event.currentTarget.files?.[0])}/></label><button class="primary icon-button" disabled={!docxBase64() || busy()} onClick={() => void evaluateDocument()}><Play size={16}/>{busy() ? t("evaluating") : t("evaluate")}</button><Show when={pdfUrl()}><a class="subtle icon-button download-link" href={pdfUrl()} download={docxName().replace(/\.docx$/i, ".pdf")}><Download size={16}/>{t("downloadPdf")}</a></Show></div><Show when={pdfUrl()} fallback={<div class="document-empty"><FileText size={32}/><span>{t("wordEmpty")}</span></div>}><iframe class="pdf-preview" title={t("wordPreview")} src={pdfUrl()}/></Show></div></Show>
         <Show when={current()?.kind === "play"}><div class="play">
-          <div class="pane-head"><div><div class="eyebrow">{t("playground")}</div><h2>{current()?.title ?? t("try")}</h2></div><div class="pane-actions"><select aria-label={t("examples")} title={t("examples")} value={current()?.signature ?? "default"} onChange={event => { const example = playExamples().find(item => item.id === event.currentTarget.value); if (example) open({ kind: "play", title: example.title, signature: example.id, example }); }}><For each={playExamples()}>{example => <option value={example.id}>{example.title}</option>}</For></select><button class="subtle icon-button" title={t("reset")} onClick={() => { editSource(current()?.example?.source ?? selected()?.exampleTemplate ?? ""); setHtml(""); }}><RotateCcw size={16}/>{t("reset")}</button><button class="primary icon-button" disabled={busy()} onClick={() => void evaluate()}><Play size={16} fill="currentColor"/>{busy() ? t("evaluating") : t("evaluate")}</button></div></div>
-          <div class="play-grid" style={`grid-template-columns:${sourcePercent()}% 10px minmax(0, 1fr)`}><section class="pane"><div class="editor-pane-head"><h3><FileCode2 size={15}/>{t("source")}</h3><div class="editor-mode-switch"><button class={editorMode() === "source" ? "active" : ""} onClick={() => chooseEditorMode("source")}>{t("wysiwygSource")}</button><button class={editorMode() === "visual" ? "active" : ""} onClick={() => chooseEditorMode("visual")}>{t("wysiwygVisual")}</button></div></div><Show when={editorMode() === "visual"} fallback={<SourceEditor value={source()} onChange={editSource} dialect={syntaxDialect()} theme={theme()} error={error()} diagnostics={diagnostics()} rootType={selected()?.inputType} modelTypes={modelTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction}/>}><WysiwygEditor value={source()} onChange={editSource} dialect={syntaxDialect()} theme={theme()} rootType={selected()?.inputType} modelTypes={modelTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction} label={t}/></Show></section>
+          <div class="pane-head"><div><div class="eyebrow">{t("playground")}</div><h2>{current()?.title ?? t("try")}</h2></div><div class="pane-actions"><select aria-label={t("examples")} title={t("examples")} value={current()?.signature ?? "default"} onChange={event => { const mode = current()?.mode ?? "source"; const example = playExamples(mode).find(item => item.id === event.currentTarget.value); if (example) open({ kind: "play", mode, title: example.title, signature: example.id, example }); }}><For each={playExamples(current()?.mode ?? "source")}>{example => <option value={example.id}>{example.title}</option>}</For></select><button class="subtle icon-button" title={t("reset")} onClick={() => { editSource(current()?.example?.source ?? playExamples(current()?.mode ?? "source")[0]?.source ?? ""); setHtml(""); }}><RotateCcw size={16}/>{t("reset")}</button><button class="primary icon-button" disabled={busy()} onClick={() => void evaluate()}><Play size={16} fill="currentColor"/>{busy() ? t("evaluating") : t("evaluate")}</button></div></div>
+          <div class="play-grid" style={`grid-template-columns:${sourcePercent()}% 10px minmax(0, 1fr)`}><section class="pane"><div class="editor-pane-head"><h3><FileCode2 size={15}/>{t("source")}</h3></div><Show when={current()?.mode === "visual"} fallback={<SourceEditor value={source()} onChange={editSource} dialect={syntaxDialect()} theme={theme()} error={error()} diagnostics={diagnostics()} rootType={selected()?.inputType} modelTypes={modelTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction}/>}><WysiwygEditor value={source()} onChange={editSource} dialect={syntaxDialect()} theme={theme()} rootType={selected()?.inputType} modelTypes={modelTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction} label={t}/></Show></section>
             <div class="splitter play-splitter" role="separator" aria-label="Resize template and preview" aria-orientation="vertical" onPointerDown={resizePlay}/>
             <section class="pane result"><h3><Sparkles size={15}/>{t("result")}</h3><iframe ref={element => previewFrame = element} onLoad={updatePreview} title={t("result")} sandbox="allow-same-origin" srcdoc={'<!doctype html><html><head><meta charset="utf-8"><style>html{font:15px/1.6 system-ui,sans-serif;background:#172332;color:#e9edf4}html[data-theme=light]{color-scheme:light;background:#f8f6f0;color:#273545}body{margin:24px}a{color:#8bd4df}html[data-theme=light] a{color:#116b79}table{border-collapse:collapse}td,th{border:1px solid currentColor;padding:.4em}</style></head><body></body></html>'}/></section></div>
           <details class="html-source"><summary><Code2 size={15}/>{t("generated")}</summary><pre>{html()}</pre></details>

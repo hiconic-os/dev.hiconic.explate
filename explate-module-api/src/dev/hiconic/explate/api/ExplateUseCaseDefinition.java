@@ -26,14 +26,15 @@ public record ExplateUseCaseDefinition(
         Supplier<? extends GenericEntity> exampleInput,
         String exampleTemplate,
         Map<String, ExplateFunctionHelp> functionHelp,
-        List<ExplateLocalizedText> translations) {
+        List<ExplateLocalizedText> translations,
+        String visualExampleTemplate) {
 
     public ExplateUseCaseDefinition(String id, String name, String description, String icon,
             EntityType<? extends GenericEntity> inputType, String projectionType, TemplateFactory templateFactory,
             CmdResolver inputCmdResolver, CmdResolver instructionCmdResolver,
             Supplier<? extends GenericEntity> exampleInput, String exampleTemplate) {
         this(id, name, description, icon, inputType, projectionType, templateFactory, inputCmdResolver,
-                instructionCmdResolver, exampleInput, exampleTemplate, Map.of(), List.of());
+                instructionCmdResolver, exampleInput, exampleTemplate, Map.of(), List.of(), null);
     }
 
     public ExplateUseCaseDefinition(String id, String name, String description, String icon,
@@ -42,7 +43,16 @@ public record ExplateUseCaseDefinition(
             Supplier<? extends GenericEntity> exampleInput, String exampleTemplate,
             Map<String, ExplateFunctionHelp> functionHelp) {
         this(id, name, description, icon, inputType, projectionType, templateFactory, inputCmdResolver,
-                instructionCmdResolver, exampleInput, exampleTemplate, functionHelp, List.of());
+                instructionCmdResolver, exampleInput, exampleTemplate, functionHelp, List.of(), null);
+    }
+
+    public ExplateUseCaseDefinition(String id, String name, String description, String icon,
+            EntityType<? extends GenericEntity> inputType, String projectionType, TemplateFactory templateFactory,
+            CmdResolver inputCmdResolver, CmdResolver instructionCmdResolver,
+            Supplier<? extends GenericEntity> exampleInput, String exampleTemplate,
+            Map<String, ExplateFunctionHelp> functionHelp, List<ExplateLocalizedText> translations) {
+        this(id, name, description, icon, inputType, projectionType, templateFactory, inputCmdResolver,
+                instructionCmdResolver, exampleInput, exampleTemplate, functionHelp, translations, null);
     }
 
     public ExplateUseCaseDefinition {

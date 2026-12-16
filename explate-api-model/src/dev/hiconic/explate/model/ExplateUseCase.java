@@ -40,6 +40,9 @@ public interface ExplateUseCase extends GenericEntity {
     String getExampleTemplate();
     void setExampleTemplate(String exampleTemplate);
 
+    String getVisualExampleTemplate();
+    void setVisualExampleTemplate(String visualExampleTemplate);
+
     String getSyntaxDialect();
     void setSyntaxDialect(String syntaxDialect);
 

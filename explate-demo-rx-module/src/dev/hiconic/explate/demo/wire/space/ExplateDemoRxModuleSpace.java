@@ -109,6 +109,17 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                 """
                 <article>
                   <h1>Order ${input.number}</h1>
+                  <ul>
+                    <li>%(forEach(input.lines, line))</li>
+                    <li>${line.quantity} × ${line.product}</li>
+                    <li>%(end)</li>
+                  </ul>
+                </article>
+                """.strip(),
+                functionHelp("input.customer.firstName", "input.lines", true), translations("visual-order"),
+                """
+                <article>
+                  <h1>Order ${input.number}</h1>
                   <p>${input.customer.firstName} ${input.customer.lastName}</p>
                   <table>
                     <thead><tr><th>Product</th><th>Quantity</th></tr></thead>
@@ -124,8 +135,7 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                     <li>%(end)</li>
                   </ul>
                 </article>
-                """.strip(),
-                functionHelp("input.customer.firstName", "input.lines", true), translations("visual-order")));
+                """.strip()));
         explate.registry().register(new ExplateUseCaseDefinition(
                 "customer-letter", "Customer letter", "Use the same model from the customer's perspective.",
                 "mail", Customer.T, "html", modernFactory, inputCmd, expertCmd,
