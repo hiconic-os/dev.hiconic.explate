@@ -161,7 +161,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         ExplateUseCaseDefinition definition = requireCase(request.getUseCaseId());
         String signature = request.getTypeSignature();
         ModelOracle oracle = definition.inputCmdResolver().getModelOracle();
-        if (signature == null || (oracle.findGmType(signature) == null && !isEssentialOrCollection(signature)))
+        if (signature == null || (oracle.findGmType(signature) == null && !isBuiltInOrResource(signature)))
             throw notFound("Type is not part of this use case input model: " + signature);
         GenericModelType reflected = GMF.getTypeReflection().findType(signature);
         if (reflected == null)
@@ -182,6 +182,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         if (reflected instanceof EntityType<?> entity) {
             EntityTypeOracle typeOracle = oracle.findEntityTypeOracle(signature);
             CmdResolver cmd = definition.inputCmdResolver();
+            if (typeOracle != null) {
             result.setDescription(description(cmd.getMetaData().entityType(entity).meta(Description.T).exclusive()));
             result.setProperties(typeOracle.getProperties().asPropertyOracles()
                     .filter(property -> !List.of("id", "globalId", "partition").contains(property.getName()))
@@ -201,6 +202,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
                             p.setTemporalType(temporal.getTemporalType().name());
                         return p;
                     }).sorted(Comparator.comparing(ExplateProperty::getName)).toList());
+            }
         } else if (reflected instanceof EnumType<?> enumType) {
             EnumTypeOracle typeOracle = oracle.findEnumTypeOracle(signature);
             CmdResolver cmd = definition.inputCmdResolver();
@@ -220,9 +222,10 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         return result;
     }
 
-	private static boolean isEssentialOrCollection(String signature) {
+	private static boolean isBuiltInOrResource(String signature) {
 		GenericModelType type = GMF.getTypeReflection().findType(signature);
 		return type != null && (type instanceof CollectionType || type instanceof MapType
+				|| com.braintribe.model.resource.Resource.T.getTypeSignature().equals(signature)
 				|| java.util.Set.of("string", "integer", "long", "float", "double", "decimal", "boolean", "date", "object")
 						.contains(type.getTypeSignature()));
 	}
