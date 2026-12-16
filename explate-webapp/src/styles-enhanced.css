@@ -588,6 +588,10 @@ header, .tabs, aside, :root[data-theme="light"] header, :root[data-theme="light"
 .wysiwyg-toolbar button { min-width: 28px; padding: 4px 7px; border-radius: 4px; font-size: 12px; }
 .wysiwyg-toolbar button:disabled { opacity: .4; }
 .wysiwyg-toolbar button.active { background: var(--accent-soft); color: var(--accent); }
+.wysiwyg-toolbar .wysiwyg-table-button { display: inline-flex; align-items: center; gap: 6px; padding-inline: 8px; }
+.wysiwyg-table-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; padding: 6px 9px; border-bottom: 1px solid var(--border); background: var(--surface-raised); }
+.wysiwyg-table-tools > span { margin-right: 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.wysiwyg-table-tools button { padding: 4px 8px; border: 1px solid var(--border); border-radius: 5px; font-size: 12px; }
 .wysiwyg-toolbar > span:last-child { margin-left: auto; color: var(--muted); font: 11px "JetBrains Mono Variable", monospace; }
 .wysiwyg-toolbar-separator { height: 18px; border-left: 1px solid var(--border); margin: 0 5px; }
 .wysiwyg-unit-chooser { display: inline-flex; gap: 2px; margin-left: 4px; border-left: 1px solid var(--border); padding-left: 7px; }

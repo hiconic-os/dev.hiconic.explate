@@ -2,6 +2,7 @@ import { Show, createEffect, createSignal } from "solid-js";
 import { templateRanges } from "./templateSyntax";
 import { completionAt, linksIn, type TemplateCompletion, type TemplateLink } from "./templateNavigation";
 import { editableTextMap, textOffset, textRange } from "./editableTextMap";
+import { Table2 } from "lucide-solid";
 import type { ExplateFunction, ExplateProperty, ExplateType } from "@dev.hiconic/explate_explate-api-model";
 
 type Unit = "tr" | "td" | "li";
@@ -116,6 +117,34 @@ export function WysiwygEditor(props: {
     const value = serialize();
     currentSource = value;
     props.onChange(value);
+    updateSyntaxColors();
+  }
+
+  // CSS highlights paint the editable text without inserting spans into the template DOM.
+  function updateSyntaxColors() {
+    const document = doc();
+    const window = document?.defaultView as (Window & {
+      CSS?: { highlights?: { set: (name: string, value: Highlight) => void } };
+      Highlight?: new (...ranges: Range[]) => Highlight;
+    }) | null;
+    const registry = window?.CSS?.highlights;
+    if (!document?.body || !registry || !window.Highlight) return;
+    const map = editableTextMap(document.body);
+    const output: Range[] = [];
+    const instruction: Range[] = [];
+    const delimiters: Range[] = [];
+    for (const marker of templateRanges(map.source)) {
+      const end = marker.to < map.source.length ? marker.to + 1 : marker.to;
+      const body = textRange(document, map, marker.from, marker.to);
+      const open = textRange(document, map, marker.from - 2, marker.from);
+      const close = end > marker.to ? textRange(document, map, marker.to, end) : undefined;
+      if (body && !body.collapsed) (marker.kind === "output" ? output : instruction).push(body);
+      if (open) delimiters.push(open);
+      if (close) delimiters.push(close);
+    }
+    registry.set("explate-output", new window.Highlight(...output));
+    registry.set("explate-instruction", new window.Highlight(...instruction));
+    registry.set("explate-delimiter", new window.Highlight(...delimiters));
   }
 
   function load(value: string) {
@@ -137,6 +166,7 @@ export function WysiwygEditor(props: {
     currentSource = value;
     setCompletion(undefined);
     setLinkMark(undefined);
+    updateSyntaxColors();
   }
 
   function point(range: Range) {
@@ -340,7 +370,7 @@ export function WysiwygEditor(props: {
       selection?.removeAllRanges();
       selection?.addRange(caret);
     }
-    tableRange = undefined; setTableEditing(false); emit();
+    tableRange = undefined; setTableEditing(false); select(); emit();
   }
 
   function selectedCell(): HTMLTableCellElement | null {
@@ -360,6 +390,7 @@ export function WysiwygEditor(props: {
       setMessage(props.label("wysiwygMergedCells")); return;
     }
     const index = cell.cellIndex;
+    let focusCell: HTMLTableCellElement | null = cell;
     if (change === "row") {
       const next = row.cloneNode(false) as HTMLTableRowElement;
       for (const original of Array.from(row.cells)) {
@@ -368,11 +399,16 @@ export function WysiwygEditor(props: {
         next.append(fresh);
       }
       row.after(next);
+      focusCell = next.cells[Math.min(index, next.cells.length - 1)];
     } else if (change === "deleteRow") {
       if (row.textContent?.includes("%(") && scaffoldRow(row)) {
         setMessage(props.label("wysiwygControlRow")); return;
       }
-      if (table.rows.length > 1) row.remove();
+      if (table.rows.length > 1) {
+        focusCell = (row.nextElementSibling as HTMLTableRowElement | null)?.cells[index]
+          ?? (row.previousElementSibling as HTMLTableRowElement | null)?.cells[index] ?? null;
+        row.remove();
+      }
     } else if (change === "column") {
       for (const sibling of Array.from(table.rows)) {
         if (scaffoldRow(sibling)) { sibling.cells[0].colSpan++; continue; }
@@ -382,14 +418,27 @@ export function WysiwygEditor(props: {
         fresh.colSpan = 1;
         fresh.append(doc()!.createElement("br"));
         original.after(fresh);
+        if (sibling === row) focusCell = fresh;
       }
     } else if (Array.from(table.rows).some(sibling => !scaffoldRow(sibling) && sibling.cells.length > 1)) {
       for (const sibling of Array.from(table.rows)) {
         if (scaffoldRow(sibling)) sibling.cells[0].colSpan--;
         else sibling.cells[index]?.remove();
       }
+      focusCell = row.cells[Math.min(index, row.cells.length - 1)] ?? null;
     }
-    selectedNode = null; setInTable(false); setSelectedUnit(undefined); emit();
+    if (focusCell?.isConnected) {
+      const caret = doc()!.createRange();
+      caret.selectNodeContents(focusCell); caret.collapse(true);
+      const selection = doc()!.getSelection();
+      selection?.removeAllRanges(); selection?.addRange(caret);
+      selectedNode = focusCell;
+      setInTable(true);
+      setSelectedUnit("td");
+    } else {
+      selectedNode = null; setInTable(false); setSelectedUnit(undefined);
+    }
+    emit();
   }
 
   function editImage() {
@@ -437,13 +486,7 @@ export function WysiwygEditor(props: {
       <button title={props.label("wysiwygHeading")} onPointerDown={event => event.preventDefault()} onClick={() => format("formatBlock", "h2")}>H2</button>
       <button title={props.label("wysiwygBullets")} onPointerDown={event => event.preventDefault()} onClick={() => format("insertUnorderedList")}>• ≡</button>
       <button title={props.label("wysiwygNumbers")} onPointerDown={event => event.preventDefault()} onClick={() => format("insertOrderedList")}>1. ≡</button>
-      <button title={props.label("wysiwygTable")} onPointerDown={event => event.preventDefault()} onClick={insertTable}>▦</button>
-      <Show when={inTable()}>
-        <button title={props.label("wysiwygAddRow")} onPointerDown={event => event.preventDefault()} onClick={() => changeTable("row")}>+↧</button>
-        <button title={props.label("wysiwygAddColumn")} onPointerDown={event => event.preventDefault()} onClick={() => changeTable("column")}>+↦</button>
-        <button title={props.label("wysiwygDeleteRow")} onPointerDown={event => event.preventDefault()} onClick={() => changeTable("deleteRow")}>−↧</button>
-        <button title={props.label("wysiwygDeleteColumn")} onPointerDown={event => event.preventDefault()} onClick={() => changeTable("deleteColumn")}>−↦</button>
-      </Show>
+      <button class="wysiwyg-table-button" title={props.label("wysiwygTable")} onPointerDown={event => event.preventDefault()} onClick={insertTable}><Table2 size={15}/>{props.label("wysiwygTable")}</button>
       <button title={props.label("wysiwygImage")} onPointerDown={event => event.preventDefault()} onClick={editImage}>▧</button>
       <span class="wysiwyg-toolbar-separator"/>
       <button onPointerDown={event => event.preventDefault()} onClick={insertExpression}>{props.label("wysiwygExpression")}</button>
@@ -453,6 +496,13 @@ export function WysiwygEditor(props: {
       </span>
       <span>{selectedUnit() ? `<${selectedUnit()}>` : props.label("wysiwygSelectUnit")}</span>
     </div>
+    <Show when={inTable()}><div class="wysiwyg-table-tools">
+      <span>{props.label("wysiwygEditTable")}</span>
+      <button onPointerDown={event => event.preventDefault()} onClick={() => changeTable("row")}>{props.label("wysiwygAddRow")}</button>
+      <button onPointerDown={event => event.preventDefault()} onClick={() => changeTable("column")}>{props.label("wysiwygAddColumn")}</button>
+      <button onPointerDown={event => event.preventDefault()} onClick={() => changeTable("deleteRow")}>{props.label("wysiwygDeleteRow")}</button>
+      <button onPointerDown={event => event.preventDefault()} onClick={() => changeTable("deleteColumn")}>{props.label("wysiwygDeleteColumn")}</button>
+    </div></Show>
     <Show when={imageEditing()}><div class="wysiwyg-image-editor">
       <label>{props.label("wysiwygImageSource")}<input value={imageExpression()} onInput={event => setImageExpression(event.currentTarget.value)}/></label>
       <label>{props.label("wysiwygImageAlt")}<input value={imageAlt()} onInput={event => setImageAlt(event.currentTarget.value)}/></label>
@@ -472,7 +522,7 @@ export function WysiwygEditor(props: {
       <button class="primary" onClick={applyLoop}>{props.label("wysiwygApply")}</button>
       <button onClick={() => { loopTarget = null; setLoopEditing(false); }}>{props.label("wysiwygCancel")}</button>
     </div></Show>
-    <iframe ref={frame} title={props.label("wysiwygTitle")} sandbox="allow-same-origin" srcdoc={'<!doctype html><html><head><meta charset="utf-8"><style>html{font:15px/1.6 system-ui,sans-serif;background:#fff;color:#23303b}html[data-theme=dark]{background:#182431;color:#ecf0f3}body{min-height:100vh;margin:0;padding:20px;outline:none}table{border-collapse:collapse}td,th{border:1px solid #87939b;padding:6px 10px}li{padding:2px 4px}</style></head><body></body></html>'}
+    <iframe ref={frame} title={props.label("wysiwygTitle")} sandbox="allow-same-origin" srcdoc={'<!doctype html><html><head><meta charset="utf-8"><style>html{font:15px/1.6 system-ui,sans-serif;background:#fff;color:#23303b}html[data-theme=dark]{background:#182431;color:#ecf0f3}body{min-height:100vh;margin:0;padding:20px;outline:none}table{border-collapse:collapse}td,th{border:1px solid #87939b;padding:6px 10px}li{padding:2px 4px}::highlight(explate-output){color:#087d91}::highlight(explate-instruction){color:#7754ae}::highlight(explate-delimiter){color:#b14a62}html[data-theme=dark] ::highlight(explate-output){color:#73d4dc}html[data-theme=dark] ::highlight(explate-instruction){color:#d4adff}html[data-theme=dark] ::highlight(explate-delimiter){color:#ff9daf}</style></head><body></body></html>'}
       onLoad={() => {
         const document = doc();
         if (!document) return;
@@ -499,8 +549,13 @@ export function WysiwygEditor(props: {
           else if (hoveredLink.signature) props.onFunctionJump?.(hoveredLink.signature, hoveredLink.functionName, hoveredLink.functionKind);
         });
         document.body.addEventListener("click", event => {
-          if ((event.target as Element).tagName === "IMG") selectedNode = event.target as Node;
-          else select();
+          const target = event.target as Element;
+          if (target.tagName === "IMG") selectedNode = target;
+          else if (target.closest("td,th")) {
+            selectedNode = target;
+            setInTable(true);
+            setSelectedUnit(previous => previous === "tr" ? previous : "td");
+          } else select();
           void updateCompletion();
         });
         document.body.addEventListener("blur", emit, true);
