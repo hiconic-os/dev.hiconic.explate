@@ -39,10 +39,6 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
     public void onDeploy() {
         CmdResolver inputCmd = CmdResolverImpl.create(new BasicModelOracle(Order.T.getModel().getMetaModel())).done();
         CmdResolver expertCmd = CmdResolverImpl.create(new BasicModelOracle(combinedExpertModel())).done();
-        var factory = TemplateFactories.html()
-                .derive(registry -> registry.registerVdEvaluator(Greeting.T, new GreetingEvaluator()))
-                .inputCmdResolver(inputCmd)
-                .expertCmdResolver(expertCmd);
         var modernFactory = TemplateFactories.html()
                 .derive(registry -> {
                     registry.registerVdEvaluator(Greeting.T, new GreetingEvaluator());
@@ -63,21 +59,21 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
 
         explate.registry().register(new ExplateUseCaseDefinition(
                 "sample-order", "Sample order", "Explore a customer, nested address, line items and a demo greeting function.",
-                "receipt", Order.T, "html", factory, inputCmd, expertCmd,
+                "receipt", Order.T, "html", modernFactory, inputCmd, expertCmd,
                 this::exampleOrder,
                 """
                 <article>
                   <h1>Order ${input.number}</h1>
-                  <p>${(greeting input.customer.firstName)}</p>
+                  <p>${greeting(input.customer.firstName)}</p>
                   <p>${input.customer.address.street}, ${input.customer.address.city}</p>
                   <ul>
-                    <li>%(for-each input.lines line)</li>
+                    <li>%(forEach(input.lines, line))</li>
                     <li>${line.quantity} × ${line.product}</li>
                     <li>%(end)</li>
                   </ul>
                 </article>
                 """.strip(),
-                functionHelp("input.customer.firstName", "input.lines"), translations("sample-order")));
+                functionHelp("input.customer.firstName", "input.lines", true), translations("sample-order")));
         explate.registry().register(new ExplateUseCaseDefinition(
                 "modern-language", "Modern language", "Explore operators, scoped bindings, conditions, loops and a silent language block.",
                 "code", Order.T, "html", modernFactory, inputCmd, expertCmd,
@@ -108,7 +104,7 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                 functionHelp("input.customer.firstName", "input.lines", true), translations("modern-language")));
         explate.registry().register(new ExplateUseCaseDefinition(
                 "visual-order", "Visual order", "Edit a table and a list visually, then repeat their rows and items from the order model.",
-                "layout", Order.T, "html", factory, inputCmd, expertCmd,
+                "layout", Order.T, "html", modernFactory, inputCmd, expertCmd,
                 this::exampleOrder,
                 """
                 <article>
@@ -117,34 +113,34 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                   <table>
                     <thead><tr><th>Product</th><th>Quantity</th></tr></thead>
                     <tbody>
-                      <tr><td colspan="2">%(for-each input.lines line promote: (Row scaffold: true))</td></tr>
+                      <tr><td colspan="2">%(forEach(input.lines, line))</td></tr>
                       <tr><td>${line.product}</td><td>${line.quantity}</td></tr>
                       <tr><td colspan="2">%(end)</td></tr>
                     </tbody>
                   </table>
                   <ul>
-                    <li>%(for-each input.lines line)</li>
+                    <li>%(forEach(input.lines, line))</li>
                     <li>${line.product}</li>
                     <li>%(end)</li>
                   </ul>
                 </article>
                 """.strip(),
-                functionHelp("input.customer.firstName", "input.lines"), translations("visual-order")));
+                functionHelp("input.customer.firstName", "input.lines", true), translations("visual-order")));
         explate.registry().register(new ExplateUseCaseDefinition(
                 "customer-letter", "Customer letter", "Use the same model from the customer's perspective.",
-                "mail", Customer.T, "html", factory, inputCmd, expertCmd,
+                "mail", Customer.T, "html", modernFactory, inputCmd, expertCmd,
                 () -> exampleOrder().getCustomer(),
                 """
                 <article>
-                  <h1>${(greeting input.firstName)}</h1>
+                  <h1>${greeting(input.firstName)}</h1>
                   <p>${input.firstName} ${input.lastName}</p>
                   <p>${input.address.street}<br>${input.address.city}</p>
                 </article>
                 """.strip(),
-                functionHelp("input.firstName", null), translations("customer-letter")));
+                functionHelp("input.firstName", null, true), translations("customer-letter")));
         explate.registry().register(new ExplateUseCaseDefinition(
                 "line-label", "Line label", "Explore a line item independently of the order.",
-                "tag", OrderLine.T, "html", factory, inputCmd, expertCmd,
+                "tag", OrderLine.T, "html", modernFactory, inputCmd, expertCmd,
                 () -> exampleOrder().getLines().get(0),
                 """
                 <article>
@@ -153,7 +149,7 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                   <p>Unit price: ${input.unitPrice}</p>
                 </article>
                 """.strip(),
-                functionHelp("input.product", null), translations("line-label")));
+                functionHelp("input.product", null, true), translations("line-label")));
     }
 
     private List<ExplateLocalizedText> translations(String id) {

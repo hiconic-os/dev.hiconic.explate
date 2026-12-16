@@ -5,6 +5,7 @@ import { remote } from "@dev.hiconic/tf.js_hc-js-api";
 import "@dev.hiconic/gm_essential-reason-model";
 
 export type ExplateDiagnostic = { from: number; to: number; message: string };
+export type RuntimeConfig = { servicesUrl: string; loginUrl?: string };
 export class ExplateRequestError extends Error {
   constructor(message: string, readonly diagnostics: ExplateDiagnostic[]) { super(message); }
 }
@@ -23,8 +24,8 @@ function collectDiagnostics(reason: any): ExplateDiagnostic[] {
 
 export class ExplateApi {
   private readonly evaluator;
-  constructor(servicesUrl: string) {
-    this.evaluator = remote.connect(new URL(servicesUrl, window.location.origin).toString().replace(/\/$/, ""))
+  constructor(readonly config: RuntimeConfig) {
+    this.evaluator = remote.connect(new URL(config.servicesUrl, window.location.origin).toString().replace(/\/$/, ""))
       .evaluatorBuilder().setDefaultDomain("explate").build();
   }
   catalog() { return this.evaluate<ExplateCatalog>(GetExplateCatalog.create()); }
@@ -61,6 +62,6 @@ export class ExplateApi {
 export async function connect(): Promise<ExplateApi> {
   const response = await fetch("./runtime-config.json", { cache: "no-store" });
   if (!response.ok) throw new Error(`Runtime configuration: HTTP ${response.status}`);
-  const config = await response.json() as { servicesUrl: string };
-  return new ExplateApi(config.servicesUrl);
+  const config = await response.json() as RuntimeConfig;
+  return new ExplateApi(config);
 }

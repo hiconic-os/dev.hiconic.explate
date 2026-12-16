@@ -48,7 +48,7 @@ export function App() {
   const [active, setActive] = createSignal(0);
   const [source, setSource] = createSignal("");
   const [editorMode, setEditorMode] = createSignal<"source" | "visual">(new URLSearchParams(location.search).get("mode") === "visual" ? "visual" : "source");
-  const [syntaxDialect, setSyntaxDialect] = createSignal<"classic" | "modern">("classic");
+  const [syntaxDialect, setSyntaxDialect] = createSignal<"classic" | "modern">("modern");
   const [html, setHtml] = createSignal("");
   const [docxBase64, setDocxBase64] = createSignal("");
   const [docxName, setDocxName] = createSignal("");
@@ -57,6 +57,7 @@ export function App() {
   const [functions, setFunctions] = createSignal<ExplateFunction[]>([]);
   const [filter, setFilter] = createSignal("");
   const [error, setError] = createSignal("");
+  const [accessIssue, setAccessIssue] = createSignal<"session" | "role" | null>(null);
   const [diagnostics, setDiagnostics] = createSignal<ExplateDiagnostic[]>([]);
   const [busy, setBusy] = createSignal(false);
   const [phase, setPhase] = createSignal("Connecting to demo…");
@@ -157,11 +158,11 @@ export function App() {
       { id: "literals", title: t("exampleLiterals"), dialect: "modern", source: `<article>\n  <p>List: ${'${const labels: list<string> = ["draft", "ready"]; labels[1]}'}</p>\n  <p>Map: ${'${const prices: map<string, integer> = { "book": 12, "pen": 3 }; prices["pen"]}'}</p>\n</article>` },
     ];
     return [
-      { id: "default", title: t("useCaseExample"), source: useCase.exampleTemplate ?? "", dialect: useCase.syntaxDialect === "modern" ? "modern" : "classic" },
+      { id: "default", title: t("useCaseExample"), source: useCase.exampleTemplate ?? "", dialect: "modern" as const },
       ...modern,
       ...functions().filter(item => item.exampleTemplate).map(item => ({
         id: `function:${functionKey(item)}`, title: `${t(item.kind === "instruction" ? "instructions" : item.kind === "declaration" ? "declarations" : "functions")} · ${item.name}`,
-        source: item.exampleTemplate!, dialect: (selected()?.syntaxDialect === "modern" ? "modern" : "classic") as "modern" | "classic",
+        source: item.exampleTemplate!, dialect: "modern" as const,
       })),
     ];
   });
@@ -204,7 +205,7 @@ export function App() {
     if (previous) caseStates.set(previous.useCaseId, { views: views(), active: active(), source: source(), html: html(), syntaxDialect: syntaxDialect() });
     const saved = caseStates.get(useCase.useCaseId);
     editorTypeCache.clear();
-    setSelected(useCase); setSource(saved?.source ?? useCase.exampleTemplate ?? ""); setHtml(saved?.html ?? ""); setSyntaxDialect(saved?.syntaxDialect ?? (useCase.syntaxDialect === "modern" ? "modern" : "classic")); setType(undefined); setFunctions([]); setModelTypes([]); setBusy(false);
+    setSelected(useCase); setSource(saved?.source ?? useCase.exampleTemplate ?? ""); setHtml(saved?.html ?? ""); setSyntaxDialect("modern"); setType(undefined); setFunctions([]); setModelTypes([]); setBusy(false);
     setDocxBase64(""); setDocxName(""); if (pdfUrl()) URL.revokeObjectURL(pdfUrl()); setPdfUrl("");
     setViews(saved?.views ?? [{ kind: "type", title: "input", signature: useCase.inputType, path: "input", trail: [{ label: "input", signature: useCase.inputType, path: "input" }] }]); setActive(saved?.active ?? 0); setError(""); setDiagnostics([]);
     const restoredKind = current()?.kind;
@@ -351,7 +352,7 @@ export function App() {
     if (view?.kind === "play") {
       const saved = playStates.get(playKey(view));
       setSource(saved?.source ?? view.example?.source ?? selected()?.exampleTemplate ?? "");
-      setSyntaxDialect(saved?.dialect ?? view.example?.dialect ?? "classic");
+      setSyntaxDialect("modern");
       setHtml(saved?.html ?? "");
       setError(""); setDiagnostics([]);
     }
@@ -419,7 +420,7 @@ export function App() {
       if (wasActive && current()?.kind === "play") {
         const view = current(); const saved = playStates.get(playKey(view));
         setSource(saved?.source ?? view.example?.source ?? "");
-        setHtml(saved?.html ?? ""); setSyntaxDialect(saved?.dialect ?? view.example?.dialect ?? "classic");
+        setHtml(saved?.html ?? ""); setSyntaxDialect("modern");
       }
     }
     updateRoute();
@@ -482,8 +483,18 @@ export function App() {
   }
 
   function fail(caught: unknown) {
-    setError(caught instanceof Error ? caught.message : String(caught));
+    const message = caught instanceof Error ? caught.message : String(caught);
+    setAccessIssue(/MissingSession|MissingCredentials|AuthenticationFailure|SessionNotFound|SessionExpired|Unauthorized|401/i.test(message) ? "session"
+      : /Insufficient priviledges|Insufficient privileges|Forbidden|RequiredRole|403/i.test(message) ? "role" : null);
+    setError(message);
     setDiagnostics(caught instanceof ExplateRequestError ? caught.diagnostics : []);
+  }
+  function platformLoginUrl() {
+    const config = api()?.config;
+    if (!config) return undefined;
+    const url = new URL(config.loginUrl ?? `${config.servicesUrl.replace(/\/$/, "")}/login`, window.location.origin);
+    url.searchParams.set("continue", `${window.location.pathname}${window.location.search}${window.location.hash}`);
+    return url.toString();
   }
   function drag(event: PointerEvent, move: (distance: number) => void) {
     event.preventDefault();
@@ -560,7 +571,8 @@ export function App() {
       <button class="subtle icon-button theme-toggle" aria-label={t("theme")} title={theme() === "dark" ? t("light") : t("dark")} onClick={() => changeTheme(theme() === "dark" ? "light" : "dark")}>{theme() === "dark" ? <Sun size={17}/> : <Moon size={17}/>}</button>
       <button class="subtle icon-button" onClick={() => open({ kind: "guide", title: t("guide") })}><BookOpen size={16}/>{t("guide")}</button>
     </header>
-    <Show when={error()}><div class="error"><strong>{t("error")}</strong><span>{error()}</span><button aria-label="Dismiss error" onClick={() => setError("")}><X size={17}/></button></div></Show>
+    <Show when={error() && !accessIssue()}><div class="error"><strong>{t("error")}</strong><span>{error()}</span><button aria-label="Dismiss error" onClick={() => setError("")}><X size={17}/></button></div></Show>
+    <Show when={accessIssue()}>{issue => <div class="access-overlay" role="dialog" aria-modal="true" aria-live="polite"><div class="access-card"><h2>{t(issue() === "session" ? "sessionRequired" : "accessDenied")}</h2><p>{t(issue() === "session" ? "sessionRequiredHelp" : "accessDeniedHelp")}</p><small>{error()}</small><div class="access-actions"><button onClick={() => { setAccessIssue(null); setError(""); void initialize(); }}>{t("retry")}</button><Show when={platformLoginUrl()}>{url => <a class="login" href={url()}>{t("platformLogin")}</a>}</Show></div></div></div>}</Show>
     <section class="workspace">
       <aside style={`width:${sidebarWidth()}px`}><div class="eyebrow">{t("explore")}</div><h2>{selected() ? caseName(selected()) : phase()}</h2><p>{caseDescription(selected())}</p>
         <div class="case-meta"><span>{t("inputModel")}</span><code title={selected()?.inputModel}>{selected()?.inputModel}</code><span>{t("inputType")}</span><code title={selected()?.inputType}>{shortType(selected()?.inputType ?? "")}</code><span>{t("projection")}</span><code>{selected()?.projectionType}{selected()?.documentPreviewAvailable ? " · docx → pdf" : ""}</code></div>
@@ -585,7 +597,7 @@ export function App() {
         <Show when={current()?.kind === "document"}><div class="detail document-preview"><div class="eyebrow">{t("wordPreview")}</div><h2>{t("wordPreview")}</h2><p>{t("wordHelp")}</p><div class="document-controls"><label class="subtle icon-button upload-label"><Upload size={16}/>{docxName() || t("chooseDocx")}<input type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={event => void selectDocument(event.currentTarget.files?.[0])}/></label><button class="primary icon-button" disabled={!docxBase64() || busy()} onClick={() => void evaluateDocument()}><Play size={16}/>{busy() ? t("evaluating") : t("evaluate")}</button><Show when={pdfUrl()}><a class="subtle icon-button download-link" href={pdfUrl()} download={docxName().replace(/\.docx$/i, ".pdf")}><Download size={16}/>{t("downloadPdf")}</a></Show></div><Show when={pdfUrl()} fallback={<div class="document-empty"><FileText size={32}/><span>{t("wordEmpty")}</span></div>}><iframe class="pdf-preview" title={t("wordPreview")} src={pdfUrl()}/></Show></div></Show>
         <Show when={current()?.kind === "play"}><div class="play">
           <div class="pane-head"><div><div class="eyebrow">{t("playground")}</div><h2>{current()?.title ?? t("try")}</h2></div><div class="pane-actions"><select aria-label={t("examples")} title={t("examples")} value={current()?.signature ?? "default"} onChange={event => { const example = playExamples().find(item => item.id === event.currentTarget.value); if (example) open({ kind: "play", title: example.title, signature: example.id, example }); }}><For each={playExamples()}>{example => <option value={example.id}>{example.title}</option>}</For></select><button class="subtle icon-button" title={t("reset")} onClick={() => { editSource(current()?.example?.source ?? selected()?.exampleTemplate ?? ""); setHtml(""); }}><RotateCcw size={16}/>{t("reset")}</button><button class="primary icon-button" disabled={busy()} onClick={() => void evaluate()}><Play size={16} fill="currentColor"/>{busy() ? t("evaluating") : t("evaluate")}</button></div></div>
-          <div class="play-grid" style={`grid-template-columns:${sourcePercent()}% 10px minmax(0, 1fr)`}><section class="pane"><div class="editor-pane-head"><h3><FileCode2 size={15}/>{t("source")}</h3><div class="editor-mode-switch"><select aria-label={t("syntaxDialect")} title={t("syntaxDialect")} value={syntaxDialect()} onChange={event => { setSyntaxDialect(event.currentTarget.value as "classic" | "modern"); editSource(source()); }}><option value="classic">{t("classicSyntax")}</option><option value="modern">{t("modernSyntax")}</option></select><button class={editorMode() === "source" ? "active" : ""} onClick={() => chooseEditorMode("source")}>{t("wysiwygSource")}</button><button class={editorMode() === "visual" ? "active" : ""} onClick={() => chooseEditorMode("visual")}>{t("wysiwygVisual")}</button></div></div><Show when={editorMode() === "visual"} fallback={<SourceEditor value={source()} onChange={editSource} dialect={syntaxDialect()} theme={theme()} error={error()} diagnostics={diagnostics()} rootType={selected()?.inputType} modelTypes={modelTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction}/>}><WysiwygEditor value={source()} onChange={editSource} dialect={syntaxDialect()} theme={theme()} rootType={selected()?.inputType} modelTypes={modelTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction} label={t}/></Show></section>
+          <div class="play-grid" style={`grid-template-columns:${sourcePercent()}% 10px minmax(0, 1fr)`}><section class="pane"><div class="editor-pane-head"><h3><FileCode2 size={15}/>{t("source")}</h3><div class="editor-mode-switch"><button class={editorMode() === "source" ? "active" : ""} onClick={() => chooseEditorMode("source")}>{t("wysiwygSource")}</button><button class={editorMode() === "visual" ? "active" : ""} onClick={() => chooseEditorMode("visual")}>{t("wysiwygVisual")}</button></div></div><Show when={editorMode() === "visual"} fallback={<SourceEditor value={source()} onChange={editSource} dialect={syntaxDialect()} theme={theme()} error={error()} diagnostics={diagnostics()} rootType={selected()?.inputType} modelTypes={modelTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction}/>}><WysiwygEditor value={source()} onChange={editSource} dialect={syntaxDialect()} theme={theme()} rootType={selected()?.inputType} modelTypes={modelTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction} label={t}/></Show></section>
             <div class="splitter play-splitter" role="separator" aria-label="Resize template and preview" aria-orientation="vertical" onPointerDown={resizePlay}/>
             <section class="pane result"><h3><Sparkles size={15}/>{t("result")}</h3><iframe ref={element => previewFrame = element} onLoad={updatePreview} title={t("result")} sandbox="allow-same-origin" srcdoc={'<!doctype html><html><head><meta charset="utf-8"><style>html{font:15px/1.6 system-ui,sans-serif;background:#172332;color:#e9edf4}html[data-theme=light]{color-scheme:light;background:#f8f6f0;color:#273545}body{margin:24px}a{color:#8bd4df}html[data-theme=light] a{color:#116b79}table{border-collapse:collapse}td,th{border:1px solid currentColor;padding:.4em}</style></head><body></body></html>'}/></section></div>
           <details class="html-source"><summary><Code2 size={15}/>{t("generated")}</summary><pre>{html()}</pre></details>
@@ -620,7 +632,7 @@ export function App() {
         </div></Show>
         <Show when={current()?.kind === "function"}><div class="detail"><div class="eyebrow">{activeFunction()?.kind === "instruction" ? t("instructions") : activeFunction()?.kind === "declaration" ? t("declarations") : t("functions")} · {activeFunction()?.typeSignature}</div><h2>{activeFunction() ? functionTitle(activeFunction()!) : ""}</h2><div class="function-card-badges"><For each={activeFunction() ? functionCategories(activeFunction()!) : []}>{category => <span class="function-category">{t(category)}</span>}</For></div><Show when={activeFunction()?.kind === "member"}><p><strong>{t("type")}:</strong> <code>{activeFunction()?.receiverType}</code> · <strong>{t("result")}:</strong> <code>{activeFunction()?.resultType}</code></p><pre class="function-example">{activeFunction()?.exampleSyntax}</pre></Show><Show when={activeFunction() && functionDescription(activeFunction()!)}><div class="function-explanation"><strong>{t("packaged")}</strong><p>{functionDescription(activeFunction()!)}</p></div></Show><Show when={activeFunction() && functionGuide(activeFunction()!)}><p>{functionGuide(activeFunction()!)}</p></Show><Show when={activeFunction()?.kind !== "member" && activeFunction()}>{item => <SyntaxDiagram item={item()} translate={t} onNavigate={target => { if (target === "functions" || target === "instructions") openCatalog(target); }}/>}</Show><Show when={activeFunction()?.exampleTemplate}><h3>{t("example")}</h3><HighlightedCode class="function-example" source={activeFunction()?.exampleTemplate ?? ""}/><button class="subtle icon-button" onClick={() => { const item = activeFunction(); if (item) open({ kind: "play", title: functionTitle(item), signature: `function:${functionKey(item)}`, example: { id: `function:${functionKey(item)}`, title: functionTitle(item), source: item.exampleTemplate ?? "", dialect: selected()?.syntaxDialect === "modern" ? "modern" : "classic" } }); }}><Play size={15}/>{t("try")}</button></Show><Show when={activeArguments().length}><h3>{t("arguments")}</h3><div class="property-table-wrap"><table class="property-table"><thead><tr><th>{t("property")}</th><th>{t("type")}</th><th>{t("description")}</th></tr></thead><tbody><For each={activeArguments()}>{argument => <tr><td><div class="argument-cell"><strong>{argument.name}</strong><small>{positionalIndex(argument.name) >= 0 ? `#${positionalIndex(argument.name) + 1} · ${t("namedArgument")}` : t("namedArgument")}</small></div></td><td><Show when={modelTypes().some(item => item.signature === targetType(argument.typeSignature))} fallback={<span class="type-link" title={argument.typeSignature}><TypeGlyph signature={argument.typeSignature}/><code>{shortType(argument.typeSignature)}</code></span>}><button class="type-link" onClick={() => open({ kind: "type", title: shortType(targetType(argument.typeSignature)), signature: targetType(argument.typeSignature) })}><TypeGlyph signature={argument.typeSignature}/><code>{shortType(argument.typeSignature)}</code></button></Show></td><td>{argument.description}</td></tr>}</For></tbody></table></div></Show><Show when={activeFunction()?.kind === "function"}><p class="result-type-note">{t("dynamicResultType")}</p></Show></div></Show>
         <Show when={current()?.kind === "defaults"}><div class="detail guide"><h2>{t("defaults")}</h2><dl class="default-values"><dt>{t("locale")}</dt><dd>{selected()?.defaultLocale}</dd><dt>{t("zone")}</dt><dd>{selected()?.defaultZoneId}</dd><dt>{t("datePattern")}</dt><dd><code>{selected()?.defaultDatePattern}</code></dd><dt>{t("numberPattern")}</dt><dd><code>{selected()?.defaultNumberPattern || t("standardNumber")}</code></dd></dl></div></Show>
-        <Show when={current()?.kind === "guide"}><div class="detail guide"><div class="eyebrow">{t("guide")}</div><h2>{t("guideTitle")}</h2><p>{t("guideIntro")}</p><div class="filter-pills"><button class={syntaxDialect() === "modern" ? "selected" : ""} onClick={() => setSyntaxDialect("modern")}>{t("modernSyntax")}</button><button class={syntaxDialect() === "classic" ? "selected" : ""} onClick={() => setSyntaxDialect("classic")}>{t("classicSyntax")}</button></div>
+        <Show when={current()?.kind === "guide"}><div class="detail guide"><div class="eyebrow">{t("guide")}</div><h2>{t("guideTitle")}</h2><p>{t("guideIntro")}</p>
           <nav class="guide-toc"><a href="#guide-overview">{t("guideOverview")}</a><a href="#guide-model">{t("guideModel")}</a><a href="#guide-escapes">{t("templateForms")}</a><a href="#guide-expressions">{t("guideExpressions")}</a><a href="#guide-functions">{t("functions")}</a><a href="#guide-instructions">{t("guideInstructions")}</a><a href="#guide-flow">{t("guideFlow")}</a><a href="#guide-collections">{t("guideCollections")}</a><a href="#guide-formats">{t("guideFormats")}</a><Show when={selected()?.documentPreviewAvailable}><a href="#guide-word">{t("wordPreview")}</a></Show><a href="#guide-errors">{t("guideErrors")}</a></nav>
           <section id="guide-overview"><h3>{t("guideOverview")}</h3><p>{t("guideOverviewText")}</p><div class="guide-steps"><span>{t("inputType")}</span><ChevronRight size={16}/><span>Parse</span><ChevronRight size={16}/><span>{t("evaluate")}</span><ChevronRight size={16}/><span>{t("result")}</span></div></section>
           <section id="guide-model"><h3>{t("guideModel")}</h3><p>{t("guideModelText")}</p><div class="guide-meta"><strong>{t("inputModel")}</strong><code>{selected()?.inputModel}</code><strong>{t("instructionModel")}</strong><code>{selected()?.instructionModel}</code><strong>{t("inputType")}</strong><code>{selected()?.inputType}</code></div><p>{t("guideModelDetail")}</p></section>
