@@ -169,6 +169,42 @@ test("expression loop variables keep their model path for links and completion",
   assert.equal(result?.options.find(item => item.label === "product")?.type, "property");
 });
 
+test("member completion preserves collection receivers and resolves loop elements", async () => {
+  const types = [
+    { signature: "Order", properties: [{ name: "lines", typeSignature: "list<OrderLine>" }] },
+    { signature: "OrderLine", properties: [{ name: "product", typeSignature: "string" }] }
+  ];
+  const resolveType = async signature => {
+    if (signature === "list<OrderLine>") return { signature, memberFunctions: [
+      { name: "get", resultType: "OrderLine" }, { name: "size", resultType: "integer" }
+    ] };
+    throw new Error(`Unknown type ${signature}`);
+  };
+  const collection = "${input.lines.";
+  const listCompletion = await navigation.completionAt(collection, collection.length, "Order", types, functions, resolveType, {}, "modern");
+  assert.equal(listCompletion?.options.find(item => item.label === "get()")?.type, "member");
+  assert.equal(listCompletion?.options.find(item => item.label === "size()")?.detail, "integer");
+  assert.equal(listCompletion?.options.some(item => item.label === "product"), false);
+
+  const loop = "%{ for (line of input.lines) { emit(line.";
+  const elementCompletion = await navigation.completionAt(loop, loop.length, "Order", types, functions, resolveType, {}, "modern");
+  assert.equal(elementCompletion?.options.find(item => item.label === "product")?.type, "property");
+});
+
+test("modern template forEach declaration exposes its item and its member functions", async () => {
+  const source = "%(forEach(const document in input.attachments))<p>${document.</p>%(end)";
+  const position = source.indexOf("document.") + "document.".length;
+  const types = [{ signature: "Order", properties: [{ name: "attachments", typeSignature: "list<Resource>" }] }];
+  const resolveType = async signature => {
+    if (signature === "Resource") return { signature, memberFunctions: [{ name: "dataUrl", resultType: "string" }] };
+    throw new Error(`Unknown type ${signature}`);
+  };
+  const completed = await navigation.completionAt(source, position, "Order", types, functions, resolveType, {}, "modern");
+  assert.equal(completed?.options.find(item => item.label === "dataUrl()")?.type, "member");
+  assert.equal(navigation.linksIn(source, functions, {}, "modern")
+    .find(item => source.slice(item.from, item.to) === "document")?.path, "input.attachments");
+});
+
 test("modern loop declarations retain the collection path", () => {
   for (const qualifier of ["let", "const"]) {
     const source = `%{ for (${qualifier} line of input.lines) { emit(line.product); } }`;

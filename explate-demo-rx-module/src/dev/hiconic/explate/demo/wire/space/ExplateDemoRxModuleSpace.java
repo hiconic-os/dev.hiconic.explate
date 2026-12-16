@@ -67,7 +67,7 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                   <p>${greeting(input.customer.firstName)}</p>
                   <p>${input.customer.address.street}, ${input.customer.address.city}</p>
                   <ul>
-                    <li>%(forEach(input.lines, line))</li>
+                    <li>%(forEach(const line in input.lines))</li>
                     <li>${line.quantity} × ${line.product}</li>
                     <li>%(end)</li>
                   </ul>
@@ -95,7 +95,7 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                   }</p>
                   <h2>Template instruction</h2>
                   <ul>
-                    <li>%(forEach(input.lines, line))</li>
+                    <li>%(forEach(const line in input.lines))</li>
                     <li>${line.quantity} × ${line.product}</li>
                     <li>%(end)</li>
                   </ul>
@@ -110,7 +110,7 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                 <article>
                   <h1>Order ${input.number}</h1>
                   <ul>
-                    <li>%(forEach(input.lines, line))</li>
+                    <li>%(forEach(const line in input.lines))</li>
                     <li>${line.quantity} × ${line.product}</li>
                     <li>%(end)</li>
                   </ul>
@@ -124,13 +124,13 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                   <table>
                     <thead><tr><th>Product</th><th>Quantity</th></tr></thead>
                     <tbody>
-                      <tr><td colspan="2">%(forEach(input.lines, line))</td></tr>
+                      <tr><td colspan="2">%(forEach(const line in input.lines))</td></tr>
                       <tr><td>${line.product}</td><td>${line.quantity}</td></tr>
                       <tr><td colspan="2">%(end)</td></tr>
                     </tbody>
                   </table>
                   <ul>
-                    <li>%(forEach(input.lines, line))</li>
+                    <li>%(forEach(const line in input.lines))</li>
                     <li>${line.product}</li>
                     <li>%(end)</li>
                   </ul>
@@ -220,7 +220,7 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                 "<p>Hello from the example:</p>\n<p>" + (modern ? "${greeting(" + namePath + ")}" : "${(greeting " + namePath + ")}") + "</p>"));
         help.put(dev.hiconic.template.model.core.instr.ForEach.T.getTypeSignature(), new ExplateFunctionHelp(
                 "The iterable is evaluated once. Its elements are bound to the named variable inside the block. The variable is not available after end.",
-                linesPath == null ? null : "<ul>\n  <li>" + (modern ? "%(forEach(" + linesPath + ", line))" : "%(for-each " + linesPath + " line)") + "</li>\n  <li>${line.product}</li>\n  <li>%(end)</li>\n</ul>"));
+                linesPath == null ? null : "<ul>\n  <li>" + (modern ? "%(forEach(const line in " + linesPath + "))" : "%(for-each " + linesPath + " line)") + "</li>\n  <li>${line.product}</li>\n  <li>%(end)</li>\n</ul>"));
         help.put(dev.hiconic.template.model.core.vd.Add.T.getTypeSignature(), new ExplateFunctionHelp(
                 "Arithmetic addition returns a value. It does not mutate a collection.",
                 modern ? "<p>Two plus three: ${2 + 3}</p>\n<p>Ten plus five: ${10 + 5}</p>"

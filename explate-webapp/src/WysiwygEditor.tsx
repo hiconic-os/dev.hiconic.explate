@@ -43,6 +43,7 @@ export function WysiwygEditor(props: {
   const [loopCollection, setLoopCollection] = createSignal("");
   const [loopItem, setLoopItem] = createSignal("item");
   const [inTable, setInTable] = createSignal(false);
+  const [activeCell, setActiveCell] = createSignal<HTMLTableCellElement | null>(null);
 
   const doc = () => frame?.contentDocument;
   const unitAt = (node: Node | null, kind: Unit): HTMLElement | null => {
@@ -166,6 +167,9 @@ export function WysiwygEditor(props: {
     currentSource = value;
     setCompletion(undefined);
     setLinkMark(undefined);
+    selectedNode = null;
+    setActiveCell(null);
+    setInTable(false);
     updateSyntaxColors();
   }
 
@@ -177,6 +181,7 @@ export function WysiwygEditor(props: {
   }
 
   async function updateCompletion() {
+    const request = ++completionRequest;
     const document = doc();
     const selection = document?.getSelection();
     if (!document?.body || !selection?.rangeCount || !selection.isCollapsed || !selection.anchorNode) {
@@ -185,10 +190,12 @@ export function WysiwygEditor(props: {
     const map = editableTextMap(document.body);
     const to = textOffset(map, selection.anchorNode, selection.anchorOffset);
     if (to === undefined) { setCompletion(undefined); return; }
-    const request = ++completionRequest;
     const result = await completionAt(map.source, to, props.rootType, props.modelTypes, props.functions, props.resolveType, {}, props.dialect ?? "classic");
     if (request !== completionRequest) return;
     if (!result) { setCompletion(undefined); return; }
+    const prefix = map.source.slice(result.from, to).toLowerCase();
+    result.options = result.options.filter(option => option.label.toLowerCase().startsWith(prefix));
+    if (!result.options.length) { setCompletion(undefined); return; }
     const caret = selection.getRangeAt(0).cloneRange();
     const anchor = point(caret);
     setCompletion({ result, to,
@@ -254,7 +261,9 @@ export function WysiwygEditor(props: {
     selectedNode = selection.anchorNode;
     const available = (["td", "tr", "li"] as Unit[]).filter(kind => unitAt(selectedNode, kind));
     setSelectedUnit(previous => previous && available.includes(previous) ? previous : available[0]);
-    setInTable(!!selectedCell());
+    const cell = selectedCell();
+    setActiveCell(cell);
+    setInTable(!!cell);
   }
 
   function insertLoop() {
@@ -277,7 +286,7 @@ export function WysiwygEditor(props: {
     if (!/^input(?:\.[A-Za-z_$][\w$]*)+$/.test(collection) || !/^[A-Za-z_$][\w$]*$/.test(item)) {
       setMessage(props.label("wysiwygInvalidLoop")); return;
     }
-    const opening = `%(forEach(${collection}, ${item}))`;
+    const opening = `%(forEach(const ${item} in ${collection}))`;
     target.before(scaffold(target, opening));
     target.after(scaffold(target, "%(end)"));
     loopTarget = null; setLoopEditing(false); setMessage("");
@@ -378,6 +387,52 @@ export function WysiwygEditor(props: {
     return element?.closest("td, th") as HTMLTableCellElement | null;
   }
 
+  function focusTableCell(cell: HTMLTableCellElement | null) {
+    if (!cell?.isConnected) {
+      selectedNode = null; setActiveCell(null); setInTable(false); setSelectedUnit(undefined);
+      return;
+    }
+    const document = doc()!;
+    const caret = document.createRange();
+    caret.selectNodeContents(cell); caret.collapse(true);
+    const selection = document.getSelection();
+    selection?.removeAllRanges(); selection?.addRange(caret);
+    selectedNode = cell;
+    setActiveCell(cell);
+    setInTable(true);
+    setSelectedUnit(cell.tagName === "TH" ? "tr" : "td");
+  }
+
+  function mergeCellRight() {
+    const cell = activeCell();
+    const right = cell?.nextElementSibling as HTMLTableCellElement | null;
+    if (!cell || !right || !/^(TD|TH)$/.test(right.tagName) || cell.rowSpan !== 1 || right.rowSpan !== 1) return;
+    const leftHasContent = !!cell.textContent?.trim() || !!cell.querySelector("img,svg,table");
+    const rightHasContent = !!right.textContent?.trim() || !!right.querySelector("img,svg,table");
+    if (rightHasContent) {
+      if (!leftHasContent) cell.replaceChildren();
+      else { cell.querySelector(":scope > br:only-child")?.remove(); cell.append(doc()!.createElement("br")); }
+      cell.append(...Array.from(right.childNodes));
+    }
+    cell.colSpan += right.colSpan;
+    right.remove();
+    focusTableCell(cell);
+    setMessage("");
+    emit();
+  }
+
+  function splitCell() {
+    const cell = activeCell();
+    if (!cell || cell.colSpan < 2 || cell.rowSpan !== 1) return;
+    const sibling = doc()!.createElement(cell.tagName.toLowerCase()) as HTMLTableCellElement;
+    sibling.append(doc()!.createElement("br"));
+    cell.colSpan--;
+    cell.after(sibling);
+    focusTableCell(sibling);
+    setMessage("");
+    emit();
+  }
+
   function changeTable(change: "row" | "column" | "deleteRow" | "deleteColumn") {
     const cell = selectedCell();
     const row = cell?.parentElement as HTMLTableRowElement | null;
@@ -427,17 +482,7 @@ export function WysiwygEditor(props: {
       }
       focusCell = row.cells[Math.min(index, row.cells.length - 1)] ?? null;
     }
-    if (focusCell?.isConnected) {
-      const caret = doc()!.createRange();
-      caret.selectNodeContents(focusCell); caret.collapse(true);
-      const selection = doc()!.getSelection();
-      selection?.removeAllRanges(); selection?.addRange(caret);
-      selectedNode = focusCell;
-      setInTable(true);
-      setSelectedUnit("td");
-    } else {
-      selectedNode = null; setInTable(false); setSelectedUnit(undefined);
-    }
+    focusTableCell(focusCell);
     emit();
   }
 
@@ -500,6 +545,8 @@ export function WysiwygEditor(props: {
       <span>{props.label("wysiwygEditTable")}</span>
       <button onPointerDown={event => event.preventDefault()} onClick={() => changeTable("row")}>{props.label("wysiwygAddRow")}</button>
       <button onPointerDown={event => event.preventDefault()} onClick={() => changeTable("column")}>{props.label("wysiwygAddColumn")}</button>
+      <button disabled={!activeCell()?.nextElementSibling || activeCell()?.rowSpan !== 1 || (activeCell()?.nextElementSibling as HTMLTableCellElement | null)?.rowSpan !== 1} onPointerDown={event => event.preventDefault()} onClick={mergeCellRight}>{props.label("wysiwygMergeRight")}</button>
+      <button disabled={!activeCell() || activeCell()!.colSpan < 2 || activeCell()!.rowSpan !== 1} onPointerDown={event => event.preventDefault()} onClick={splitCell}>{props.label("wysiwygSplitCell")}</button>
       <button onPointerDown={event => event.preventDefault()} onClick={() => changeTable("deleteRow")}>{props.label("wysiwygDeleteRow")}</button>
       <button onPointerDown={event => event.preventDefault()} onClick={() => changeTable("deleteColumn")}>{props.label("wysiwygDeleteColumn")}</button>
     </div></Show>
@@ -536,6 +583,9 @@ export function WysiwygEditor(props: {
           else if (event.key !== "Tab" && event.key !== "Enter") void updateCompletion();
         });
         document.body.addEventListener("keydown", event => {
+          if ((event.ctrlKey || event.metaKey) && event.code === "Space") {
+            event.preventDefault(); void updateCompletion(); return;
+          }
           if (completion() && (event.key === "Tab" || event.key === "Enter")) {
             event.preventDefault(); accept(0);
           }
@@ -553,6 +603,7 @@ export function WysiwygEditor(props: {
           if (target.tagName === "IMG") selectedNode = target;
           else if (target.closest("td,th")) {
             selectedNode = target;
+            setActiveCell(selectedCell());
             setInTable(true);
             setSelectedUnit(previous => previous === "tr" ? previous : "td");
           } else select();
@@ -562,8 +613,8 @@ export function WysiwygEditor(props: {
       }}/>
     {linkMark() && <div class="wysiwyg-link-mark" style={`left:${linkMark()!.left}px;top:${linkMark()!.top}px;width:${linkMark()!.width}px;height:${linkMark()!.height}px`}/>}
     {completion() && <div class="wysiwyg-completion" style={`left:${completion()!.left}px;top:${completion()!.top}px`}>
-      {completion()!.result.options.slice(0, 12).map((option, index) => <button onPointerDown={event => event.preventDefault()} onClick={() => accept(index)}>
-        <span>{option.label}</span><small>{option.detail}</small>
+      {completion()!.result.options.map((option, index) => <button onPointerDown={event => event.preventDefault()} onClick={() => accept(index)}>
+        <span>{option.label}</span><small>{option.type === "member" ? `${props.label("memberFunctions")} · ${option.detail ?? ""}` : option.detail}</small>
       </button>)}
     </div>}
     {message() && <div class="wysiwyg-message">{message()}</div>}

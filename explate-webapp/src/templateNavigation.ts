@@ -2,7 +2,7 @@ import type { ExplateFunction, ExplateProperty, ExplateType } from "@dev.hiconic
 import { functionReferences, modernName, templateRanges, unquoted } from "./templateSyntax";
 
 export type TemplateLink = { from: number; to: number; path?: string; signature?: string; functionName?: string; functionKind?: string };
-export type TemplateCompletion = { from: number; options: { label: string; detail?: string; type: "property" | "function" }[] };
+export type TemplateCompletion = { from: number; options: { label: string; detail?: string; type: "property" | "function" | "member" }[] };
 
 const list = <T,>(value: Iterable<T> | null | undefined): T[] => value ? Array.from(value) : [];
 const element = (signature: string) => signature.match(/<([^,>]+)/)?.[1] ?? signature;
@@ -44,6 +44,11 @@ function directiveTerms(code: string): Term[] {
     start = cursor + 1;
   }
   return terms;
+}
+
+function modernForEachDeclaration(code: string): { name: string; source: string; nameFrom: number } | undefined {
+  const match = /^\s*forEach\s*\(\s*const\s+([A-Za-z_]\w*)\s+(?:in|of)\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)/.exec(code);
+  return match ? { name: match[1], source: match[2], nameFrom: match[0].indexOf(match[1]) } : undefined;
 }
 
 function expressionBindings(code: string, base: Map<string, string>, functions: ExplateFunction[]): Map<string, string> {
@@ -133,8 +138,9 @@ export function bindingsAt(source: string, position: number, functions: ExplateF
       }
       return undefined;
     };
-    const name = form.bindingNameArgument == null ? undefined : terms[form.bindingNameArgument + 1]?.text;
-    const sourcePath = form.bindingSourceArgument == null ? undefined : terms[form.bindingSourceArgument + 1]?.text;
+    const declaration = dialect === "modern" ? modernForEachDeclaration(code) : undefined;
+    const name = declaration?.name ?? (form.bindingNameArgument == null ? undefined : terms[form.bindingNameArgument + 1]?.text);
+    const sourcePath = declaration?.source ?? (form.bindingSourceArgument == null ? undefined : terms[form.bindingSourceArgument + 1]?.text);
     const [root, ...parts] = sourcePath?.split(".") ?? [];
     const base = root ? outer(root) : undefined;
     scopes.push(new Map(name && base && /^[A-Za-z_]\w*$/.test(name)
@@ -161,6 +167,12 @@ export function linksIn(source: string, functions: ExplateFunction[], external: 
   for (const range of templateRanges(source)) {
     const code = unquoted(source.slice(range.from, range.to));
     if (dialect === "modern" && range.opening === "%(") {
+      const declaration = modernForEachDeclaration(code);
+      if (declaration) {
+        const path = canonicalPath(declaration.source, bindingsAt(source, range.from + code.indexOf("forEach"), functions, external, dialect));
+        if (path) links.push({ from: range.from + declaration.nameFrom,
+          to: range.from + declaration.nameFrom + declaration.name.length, path });
+      }
       const call = /^\s*forEach\s*\(\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*,\s*([A-Za-z_]\w*)/.exec(code);
       if (call) {
         const path = canonicalPath(call[1], bindingsAt(source, range.from + code.indexOf("forEach"), functions, external, dialect));
@@ -207,16 +219,27 @@ export async function completionAt(source: string, position: number, rootType: s
   const path = code.match(/(?:^|[^\w.])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.([A-Za-z_]\w*)?$/);
   const canonical = path && canonicalPath(path[1], bindingsAt(source, position, functions, external, dialect));
   if (path && canonical) {
+    const reflected = async (signature: string | undefined) => signature
+      ? modelTypes.find(item => item.signature === signature)
+        ?? (resolveType ? await resolveType(signature).catch(() => undefined) : undefined)
+      : undefined;
     let signature = rootType;
     for (const part of canonical.split(".").slice(1)) {
-      const type = modelTypes.find(item => item.signature === signature) ??
-        (signature && resolveType ? await resolveType(signature).catch(() => undefined) : undefined);
-      signature = element(list<ExplateProperty>(type?.properties).find(item => item.name === part)?.typeSignature ?? "");
+      let type = await reflected(signature);
+      // A loop binding points at its collection, while the variable refers to an element.
+      if (!list<ExplateProperty>(type?.properties).some(item => item.name === part) && signature)
+        type = await reflected(element(signature));
+      signature = list<ExplateProperty>(type?.properties).find(item => item.name === part)?.typeSignature;
     }
-    const type = modelTypes.find(item => item.signature === signature) ??
-      (signature && resolveType ? await resolveType(signature).catch(() => undefined) : undefined);
-    const options = list<ExplateProperty>(type?.properties).map(item => ({ label: item.name, detail: item.typeSignature,
-      type: "property" as const }));
+    if (path[1].split(".")[0] !== "input") signature = element(signature ?? "");
+    const type = await reflected(signature);
+    const options: TemplateCompletion["options"] = [
+      ...list<ExplateProperty>(type?.properties).map(item => ({ label: item.name, detail: item.typeSignature,
+        type: "property" as const })),
+      ...(dialect === "modern" ? list<ExplateFunction>(type?.memberFunctions).map(item => ({
+        label: `${item.name}()`, detail: item.resultType, type: "member" as const
+      })) : [])
+    ];
     return options.length ? { from: position - (path[2]?.length ?? 0), options } : undefined;
   }
   const call = code.match(dialect === "modern" ? /(?:^|[=,(|;{}:?])\s*([\w+*/=<>-]*)$/ : /(?:^|\()\s*([\w+*/=<>-]*)$/);

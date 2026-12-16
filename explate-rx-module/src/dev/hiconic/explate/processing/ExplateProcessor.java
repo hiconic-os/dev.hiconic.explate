@@ -371,6 +371,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
             String signature = switch (name) {
                 case "var" -> "<name>, <type>, value: <expression>";
                 case "forEachEntry" -> "<map>, key: <name>, value: <name>";
+				case "forEach" -> "const <item> in <collection>";
                 case "declareInstruction" -> "<name>, {<parameter> <type>}";
                 case "renderTemplate" -> "<templateName>, <input>";
                 case "switch" -> "<expression>";
