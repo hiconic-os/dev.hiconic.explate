@@ -179,8 +179,7 @@ aside p { line-height: 1.65; color: #a4b5c8; }
 .syntax-breadcrumb button { border: 0; background: none; color: var(--accent); cursor: pointer; font: inherit; padding: 3px 4px; }
 .syntax-breadcrumb button:hover { text-decoration: underline; }
 .syntax-breadcrumb strong { color: var(--text); font-weight: 600; }
-.argument-cell { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
-.argument-cell small { color: var(--muted); font-size: 11px; }
+.property-table .argument-position { width: 42px; min-width: 42px; padding-inline: 8px; text-align: center; white-space: nowrap; }
 .syntax-diagram-heading { display: flex; align-items: baseline; gap: 12px; padding: 12px 15px 3px; }
 .syntax-diagram-heading strong { color: var(--text); font-size: 13px; }
 .syntax-diagram-heading span { color: var(--muted); font-size: 12px; }

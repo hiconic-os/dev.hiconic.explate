@@ -69,7 +69,7 @@ final class CoreFunctionExamples {
             case "urlEsc" -> "urlEsc(\"hello world\")";
             case "noEsc" -> "noEsc(\"<b>hello</b>\")";
             case "formatNumber" -> "formatNumber(1234.5, \"#,##0.00\")";
-            case "formatDate" -> "formatDate(operand: date:\"2026-07-10T00:00:00Z\", pattern: \"yyyy-MM-dd\")";
+            case "formatDate" -> "formatDate((date:\"2026-07-10T00:00:00Z\"), \"yyyy-MM-dd\")";
             case "cast" -> "cast(\"Ada\", string)";
             case "typeOf" -> "typeOf(\"Ada\") == typeOf(\"Grace\") ? \"same type\" : \"different\"";
             case "declaredTypeOf" -> "declaredTypeOf(\"Ada\") == typeOf(\"Grace\") ? \"same type\" : \"different\"";
