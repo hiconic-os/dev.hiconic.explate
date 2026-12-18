@@ -16,6 +16,7 @@ export function WysiwygEditor(props: {
   rootType?: string; modelTypes: ExplateType[]; functions: ExplateFunction[];
   resolveType?: (signature: string) => Promise<ExplateType>;
   onJump?: (path: string) => void; onFunctionJump?: (signature: string, name?: string, kind?: string) => void;
+  onTypeJump?: (signature: string) => void;
   label: (key: string) => string;
 }) {
   let host!: HTMLDivElement;
@@ -251,7 +252,7 @@ export function WysiwygEditor(props: {
     if (!node || offset === undefined) { clearHoveredLink(); return; }
     const map = editableTextMap(document.body);
     const at = textOffset(map, node, offset);
-    const link = at === undefined ? undefined : linksIn(map.source, props.functions, {}, props.dialect ?? "classic").find(item => at >= item.from && at <= item.to);
+    const link = at === undefined ? undefined : linksIn(map.source, props.functions, {}, props.dialect ?? "classic", props.modelTypes).find(item => at >= item.from && at <= item.to);
     if (!link) { clearHoveredLink(); return; }
     const range = textRange(document, map, link.from, link.to);
     if (!range) return;
@@ -617,6 +618,7 @@ export function WysiwygEditor(props: {
           if (!(event.ctrlKey || event.metaKey) || !hoveredLink) return;
           event.preventDefault();
           if (hoveredLink.path) props.onJump?.(hoveredLink.path);
+          else if (hoveredLink.typeSignature) props.onTypeJump?.(hoveredLink.typeSignature);
           else if (hoveredLink.signature) props.onFunctionJump?.(hoveredLink.signature, hoveredLink.functionName, hoveredLink.functionKind);
         });
         document.body.addEventListener("click", event => {

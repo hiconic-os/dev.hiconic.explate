@@ -1,7 +1,7 @@
 import type { ExplateEnumConstant, ExplateFunction, ExplateProperty, ExplateType } from "@dev.hiconic/explate_explate-api-model";
 import { functionReferences, modernName, templateRanges, unquoted } from "./templateSyntax";
 
-export type TemplateLink = { from: number; to: number; path?: string; signature?: string; functionName?: string; functionKind?: string; memberReceiverPath?: string };
+export type TemplateLink = { from: number; to: number; path?: string; signature?: string; typeSignature?: string; functionName?: string; functionKind?: string; memberReceiverPath?: string };
 export type TemplateCompletion = { from: number; options: { label: string; detail?: string; type: "property" | "function" | "member" }[] };
 
 // A grouped expression keeps the type of its left operand for the temporal
@@ -14,6 +14,34 @@ function groupedTemporalReceiver(code: string): { path: string; prefix: string }
 
 const list = <T,>(value: Iterable<T> | null | undefined): T[] => value ? Array.from(value) : [];
 const element = (signature: string) => signature.match(/<([^,>]+)/)?.[1] ?? signature;
+const typeByName = (types: ExplateType[], name: string) => {
+  const exact = types.find(type => type.signature === name);
+  if (exact) return exact;
+  const matches = types.filter(type => type.signature?.split(".").at(-1) === name);
+  return matches.length && matches.every(type => type.signature === matches[0].signature) ? matches[0] : undefined;
+};
+
+function enclosingLiteralType(code: string, before: number, types: ExplateType[]): ExplateType | undefined {
+  let depth = 0;
+  for (let cursor = before - 1; cursor >= 0; cursor--) {
+    if (code[cursor] === "}") depth++;
+    else if (code[cursor] === "{") {
+      if (depth) { depth--; continue; }
+      const owner = /([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*$/.exec(code.slice(0, cursor));
+      return owner ? typeByName(types, owner[1]) : undefined;
+    }
+  }
+  return undefined;
+}
+
+function enumTypeAt(code: string, from: number, prefix: string, types: ExplateType[]): ExplateType | undefined {
+  const owner = enclosingLiteralType(code, from, types);
+  if (!owner) return;
+  const candidates = list<ExplateProperty>(owner.properties).map(property => typeByName(types, property.typeSignature))
+    .filter((type): type is ExplateType => Boolean(type && type.kind === "enum" &&
+      list<ExplateEnumConstant>(type.enumConstants).some(item => item.name?.startsWith(prefix))));
+  return candidates.length === 1 ? candidates[0] : undefined;
+}
 
 type ExpressionFrame = { start: number; bindings: Map<string, string> };
 
@@ -169,11 +197,27 @@ export function canonicalPath(path: string, bindings: Map<string, string>): stri
   return base ? [base, ...parts].join(".") : undefined;
 }
 
-export function linksIn(source: string, functions: ExplateFunction[], external: Record<string, string> = {}, dialect: "classic" | "modern" = "classic"): TemplateLink[] {
+export function linksIn(source: string, functions: ExplateFunction[], external: Record<string, string> = {}, dialect: "classic" | "modern" = "classic", types: ExplateType[] = []): TemplateLink[] {
   const references = functionReferences(source, functions, dialect);
   const links: TemplateLink[] = references.map(item => ({ ...item }));
   for (const range of templateRanges(source)) {
     const code = unquoted(source.slice(range.from, range.to));
+    if (dialect === "modern") {
+      for (const match of code.matchAll(/\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\{/g)) {
+        const type = typeByName(types, match[1]);
+        if (type?.kind === "entity") links.push({ from: range.from + (match.index ?? 0),
+          to: range.from + (match.index ?? 0) + match[1].length, typeSignature: type.signature });
+      }
+      for (const match of code.matchAll(/(?:(\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*)?::([A-Za-z_]\w*)/g)) {
+        const offset = match.index ?? 0;
+        const qualified = match[1] ? typeByName(types, match[1]) : undefined;
+        const type = qualified?.kind === "enum" ? qualified : !match[1] ? enumTypeAt(code, offset, match[2], types) : undefined;
+        if (!type || !list<ExplateEnumConstant>(type.enumConstants).some(item => item.name === match[2])) continue;
+        if (match[1]) links.push({ from: range.from + offset, to: range.from + offset + match[1].length, typeSignature: type.signature });
+        const constantFrom = range.from + offset + match[0].lastIndexOf(match[2]);
+        links.push({ from: constantFrom, to: constantFrom + match[2].length, typeSignature: type.signature });
+      }
+    }
     if (dialect === "modern") for (const match of code.matchAll(/\(\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*[+-]\s*TimeSpan\{[^{}]*\}\s*\)\.([A-Za-z_]\w*)\s*\(/g)) {
       const name = match[2];
       const nameOffset = (match.index ?? 0) + match[0].lastIndexOf(name);
@@ -237,15 +281,10 @@ export async function completionAt(source: string, position: number, rootType: s
     : undefined;
   const enumLiteral = /(?:(\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)?)::([A-Za-z_]\w*)?$/.exec(code);
   if (enumLiteral) {
-    let signature: string | undefined = enumLiteral[1];
-    if (!signature) {
-      const owner = /\b(TimeSpan|DateOffset)\s*\{[^{}]*$/.exec(code.slice(0, enumLiteral.index));
-      signature = owner?.[1] === "TimeSpan" ? "com.braintribe.model.time.TimeUnit"
-        : owner?.[1] === "DateOffset" ? "com.braintribe.model.time.DateOffsetUnit" : undefined;
-    }
-    const type = await reflected(signature);
+    const type = enumLiteral[1] ? typeByName(modelTypes, enumLiteral[1]) ?? await reflected(enumLiteral[1])
+      : enumTypeAt(code, enumLiteral.index, enumLiteral[2] ?? "", modelTypes);
     if (type?.kind === "enum") return { from: position - (enumLiteral[2]?.length ?? 0),
-      options: list<ExplateEnumConstant>(type.enumConstants).map(item => ({ label: item.name, detail: signature, type: "property" as const })) };
+      options: list<ExplateEnumConstant>(type.enumConstants).map(item => ({ label: item.name, detail: type.signature, type: "property" as const })) };
   }
   const path = code.match(/(?:^|[^\w.])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.([A-Za-z_]\w*)?$/);
   const grouped = groupedTemporalReceiver(code);

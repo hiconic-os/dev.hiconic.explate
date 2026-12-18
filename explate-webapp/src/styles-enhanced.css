@@ -392,6 +392,7 @@ header nav button { gap: 6px; padding: 8px 9px; }
 .example-input { margin-top: 6px; }
 .example-input pre { max-height: 300px; overflow: auto; }
 .source-editor.mod-link .cm-path-link-inline:hover,
+.source-editor.mod-link .cm-type-link-inline:hover,
 .source-editor.mod-link .cm-function-link-inline:hover { text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 3px; cursor: pointer; }
 .source-editor .cm-selectionBackground, .source-editor .cm-content ::selection { background: var(--cm-selection) !important; }
 .source-editor .cm-tooltip { background: #1b2b39; color: #edf5f5; border: 1px solid #5b7786; box-shadow: 0 12px 30px #0008; border-radius: 7px; overflow: hidden; }

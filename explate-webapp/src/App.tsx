@@ -18,7 +18,9 @@ const list = <T,>(value: Iterable<T> | null | undefined): T[] => value ? Array.f
 const shortType = (signature: string) => signature.replace(/(?:[\w$]+\.)+([\w$]+)/g, "$1");
 const typePackage = (signature: string) => signature.includes(".") ? signature.slice(0, signature.lastIndexOf(".") + 1) : "";
 const targetType = (signature: string) => signature.match(/<([^,>]+)/)?.[1] ?? signature;
-const languageTypes = ["string", "boolean", "integer", "long", "decimal", "date", "list<object>", "set<object>", "map<object,object>"];
+const timeModelTypes = ["com.braintribe.model.time.TimeSpan", "com.braintribe.model.time.TimeUnit",
+  "com.braintribe.model.time.DateOffset", "com.braintribe.model.time.DateOffsetUnit"];
+const languageTypes = ["string", "boolean", "integer", "long", "decimal", "date", "list<object>", "set<object>", "map<object,object>", ...timeModelTypes];
 function genericParts(signature: string): { container: string; arguments_: string[] } | undefined {
   const start = signature.indexOf("<");
   if (start < 0 || !signature.endsWith(">")) return;
@@ -73,6 +75,8 @@ export function App() {
   const [functionCategoryFilter, setFunctionCategoryFilter] = createSignal("all");
   const [modelFilter, setModelFilter] = createSignal("");
   const [modelTypes, setModelTypes] = createSignal<ExplateType[]>([]);
+  const [languageTypeDetails, setLanguageTypeDetails] = createSignal<ExplateType[]>([]);
+  const editorTypes = createMemo(() => [...modelTypes(), ...languageTypeDetails()]);
   const caseStates = new Map<string, { views: View[]; active: number; source: string; html: string; syntaxDialect: "classic" | "modern" }>();
   const playStates = new Map<string, { source: string; html: string; dialect: "classic" | "modern" }>();
   const catalogFilters = new Map<string, { text: string; category: string }>();
@@ -86,7 +90,7 @@ export function App() {
   const caseDescription = (useCase?: ExplateUseCase) => translation(useCase)?.description ?? useCase?.description ?? "";
   function typeCategory(signature: string) {
     if (/^(list|set|map)</i.test(signature) && signature.includes("<")) return "collection";
-    const reflected = modelTypes().find(item => item.signature === signature);
+    const reflected = editorTypes().find(item => item.signature === signature);
     if (reflected?.kind === "entity" || reflected?.kind === "enum") return reflected.kind;
     if (/(^|\.)((big)?decimal|number|integer|long|float|double|short|byte)$/i.test(signature)) return "number";
     if (/(date|time|instant|duration)$/i.test(signature)) return "date";
@@ -207,7 +211,7 @@ export function App() {
     if (previous) caseStates.set(previous.useCaseId, { views: views(), active: active(), source: source(), html: html(), syntaxDialect: syntaxDialect() });
     const saved = caseStates.get(useCase.useCaseId);
     editorTypeCache.clear();
-    setSelected(useCase); setSource(saved?.source ?? useCase.exampleTemplate ?? ""); setHtml(saved?.html ?? ""); setSyntaxDialect("modern"); setType(undefined); setFunctions([]); setModelTypes([]); setBusy(false);
+    setSelected(useCase); setSource(saved?.source ?? useCase.exampleTemplate ?? ""); setHtml(saved?.html ?? ""); setSyntaxDialect("modern"); setType(undefined); setFunctions([]); setModelTypes([]); setLanguageTypeDetails([]); setBusy(false);
     setDocxBase64(""); setDocxName(""); if (pdfUrl()) URL.revokeObjectURL(pdfUrl()); setPdfUrl("");
     setViews(saved?.views ?? [{ kind: "overview", title: "Overview" }]); setActive(saved?.active ?? 0); setError(""); setDiagnostics([]);
     const restoredKind = current()?.kind;
@@ -216,6 +220,7 @@ export function App() {
     if (push) updateRoute();
     await loadFunctions(useCase);
     void loadModelTypes(useCase);
+    void loadLanguageTypes(useCase);
     if (current()?.kind === "type") void loadType(current().signature!);
     if (!saved) setTryExpanded(false);
   }
@@ -305,6 +310,12 @@ export function App() {
     if (selected()?.useCaseId === useCase.useCaseId) setModelTypes(found.sort((a, b) => a.name.localeCompare(b.name)));
   }
 
+  async function loadLanguageTypes(useCase: ExplateUseCase) {
+    if (!api()) return;
+    const types = await Promise.all(timeModelTypes.map(signature => api()!.type(useCase.useCaseId, signature).catch(() => undefined)));
+    if (selected()?.useCaseId === useCase.useCaseId) setLanguageTypeDetails(types.filter((type: ExplateType | undefined): type is ExplateType => Boolean(type)));
+  }
+
   async function loadFunctions(useCase = selected()) {
     if (!useCase || !api()) return;
     try { const result = list<ExplateFunction>((await api()!.functions(useCase.useCaseId)).functions);
@@ -381,7 +392,12 @@ export function App() {
     if (!selected() || !api()) throw new Error("No use case selected");
     const result = await api()!.type(selected()!.useCaseId, signature);
     editorTypeCache.set(signature, result);
+    if (!editorTypes().some(item => item.signature === signature)) setLanguageTypeDetails(items => [...items, result]);
     return result;
+  }
+
+  function jumpToType(signature: string) {
+    open({ kind: "type", title: shortType(signature), signature });
   }
 
   function followProperty(property: ExplateProperty) {
@@ -624,7 +640,7 @@ export function App() {
         <Show when={current()?.kind === "document"}><div class="detail document-preview"><div class="eyebrow">{t("wordPreview")}</div><h2>{t("wordPreview")}</h2><p>{t("wordHelp")}</p><div class="document-controls"><label class="subtle icon-button upload-label"><Upload size={16}/>{docxName() || t("chooseDocx")}<input type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={event => void selectDocument(event.currentTarget.files?.[0])}/></label><button class="primary icon-button" disabled={!docxBase64() || busy()} onClick={() => void evaluateDocument()}><Play size={16}/>{busy() ? t("evaluating") : t("evaluate")}</button><Show when={pdfUrl()}><a class="subtle icon-button download-link" href={pdfUrl()} download={docxName().replace(/\.docx$/i, ".pdf")}><Download size={16}/>{t("downloadPdf")}</a></Show></div><Show when={pdfUrl()} fallback={<div class="document-empty"><FileText size={32}/><span>{t("wordEmpty")}</span></div>}><iframe class="pdf-preview" title={t("wordPreview")} src={pdfUrl()}/></Show></div></Show>
         <Show when={current()?.kind === "play"}><div class="play">
           <div class="pane-head"><div><div class="eyebrow">{t("playground")}</div><h2>{current()?.title ?? t("try")}</h2></div><div class="pane-actions"><select aria-label={t("examples")} title={t("examples")} value={current()?.signature ?? "default"} onChange={event => { const mode = current()?.mode ?? "source"; const example = playExamples(mode).find(item => item.id === event.currentTarget.value); if (example) open({ kind: "play", mode, title: example.title, signature: example.id, example }); }}><For each={playExamples(current()?.mode ?? "source")}>{example => <option value={example.id}>{example.title}</option>}</For></select><button class="subtle icon-button" title={t("reset")} onClick={() => { editSource(current()?.example?.source ?? playExamples(current()?.mode ?? "source")[0]?.source ?? ""); setHtml(""); }}><RotateCcw size={16}/>{t("reset")}</button><button class="primary icon-button" disabled={busy()} onClick={() => void evaluate()}><Play size={16} fill="currentColor"/>{busy() ? t("evaluating") : t("evaluate")}</button></div></div>
-          <div class="play-grid" style={`grid-template-columns:${sourcePercent()}% 10px minmax(0, 1fr)`}><section class="pane"><div class="editor-pane-head"><h3><FileCode2 size={15}/>{t("source")}</h3></div><Show when={current()?.mode === "visual"} fallback={<SourceEditor value={source()} onChange={editSource} dialect={syntaxDialect()} theme={theme()} error={error()} diagnostics={diagnostics()} rootType={selected()?.inputType} modelTypes={modelTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction}/>}><WysiwygEditor value={source()} onChange={editSource} dialect={syntaxDialect()} theme={theme()} rootType={selected()?.inputType} modelTypes={modelTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction} label={t}/></Show></section>
+          <div class="play-grid" style={`grid-template-columns:${sourcePercent()}% 10px minmax(0, 1fr)`}><section class="pane"><div class="editor-pane-head"><h3><FileCode2 size={15}/>{t("source")}</h3></div><Show when={current()?.mode === "visual"} fallback={<SourceEditor value={source()} onChange={editSource} dialect={syntaxDialect()} theme={theme()} error={error()} diagnostics={diagnostics()} rootType={selected()?.inputType} modelTypes={editorTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction} onTypeJump={jumpToType}/>}><WysiwygEditor value={source()} onChange={editSource} dialect={syntaxDialect()} theme={theme()} rootType={selected()?.inputType} modelTypes={editorTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction} onTypeJump={jumpToType} label={t}/></Show></section>
             <div class="splitter play-splitter" role="separator" aria-label="Resize template and preview" aria-orientation="vertical" onPointerDown={resizePlay}/>
             <section class="pane result"><h3><Sparkles size={15}/>{t("result")}</h3><iframe ref={element => previewFrame = element} onLoad={updatePreview} title={t("result")} sandbox="allow-same-origin" srcdoc={'<!doctype html><html><head><meta charset="utf-8"><style>html{font:15px/1.6 system-ui,sans-serif;background:#172332;color:#e9edf4}html[data-theme=light]{color-scheme:light;background:#f8f6f0;color:#273545}body{margin:24px}a{color:#8bd4df}html[data-theme=light] a{color:#116b79}table{border-collapse:collapse}td,th{border:1px solid currentColor;padding:.4em}</style></head><body></body></html>'}/></section></div>
           <details class="html-source"><summary><Code2 size={15}/>{t("generated")}</summary><pre>{html()}</pre></details>

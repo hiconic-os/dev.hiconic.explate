@@ -289,6 +289,8 @@ test("temporal enum literals and grouped member calls offer completion and links
     { signature: "Travel", properties: [{ name: "travelDay", typeSignature: "dev.hiconic.temporal.model.LocalDate" }] },
     { signature: "dev.hiconic.temporal.model.LocalDate", properties: [], memberFunctions: [
       { name: "format", typeSignature: "dev.hiconic.template.TemporalFormat", resultType: "string" }] },
+    { signature: "com.braintribe.model.time.TimeSpan", kind: "entity", properties: [
+      { name: "value", typeSignature: "double" }, { name: "unit", typeSignature: "com.braintribe.model.time.TimeUnit" }] },
     { signature: "com.braintribe.model.time.TimeUnit", kind: "enum", enumConstants: [
       { name: "day" }, { name: "hour" }] }
   ];
@@ -307,4 +309,34 @@ test("temporal enum literals and grouped member calls offer completion and links
   const linkSource = memberSource.replace(".f}", ".format(\"dd.MM.yyyy\")}");
   assert.equal(navigation.linksIn(linkSource, functions, {}, "modern").find(item =>
     linkSource.slice(item.from, item.to) === "format")?.memberReceiverPath, "input.travelDay");
+  const literal = "${input.travelDay + TimeSpan{5, ::day}}";
+  const literalLinks = navigation.linksIn(literal, functions, {}, "modern", types);
+  assert.equal(literalLinks.find(item => literal.slice(item.from, item.to) === "TimeSpan")?.typeSignature,
+    "com.braintribe.model.time.TimeSpan");
+  assert.equal(literalLinks.find(item => literal.slice(item.from, item.to) === "day")?.typeSignature,
+    "com.braintribe.model.time.TimeUnit");
+  const qualifiedLinks = navigation.linksIn(qualified.replace("::d", "::day"), functions, {}, "modern", types);
+  assert.equal(qualifiedLinks.find(item => qualified.slice(item.from, item.to) === "com.braintribe.model.time.TimeUnit")?.typeSignature,
+    "com.braintribe.model.time.TimeUnit");
+  assert.equal(navigation.linksIn("${TimeSpan{5, ::days}}", functions, {}, "modern", types)
+    .some(item => item.typeSignature === "com.braintribe.model.time.TimeUnit"), false);
+});
+
+test("typed literals derive enum navigation from their model rather than a built-in type name", async () => {
+  const types = [
+    { signature: "demo.Schedule", kind: "entity", properties: [{ name: "phase", typeSignature: "demo.Phase" }] },
+    { signature: "demo.Phase", kind: "enum", enumConstants: [{ name: "open" }, { name: "closed" }] }
+  ];
+  const partial = "${Schedule{::o}}";
+  const position = partial.indexOf("::o") + 3;
+  assert.equal((await navigation.completionAt(partial, position, undefined, types, [], undefined, {}, "modern"))
+    ?.options.find(item => item.label === "open")?.detail, "demo.Phase");
+  const source = "${Schedule{::open}}";
+  const links = navigation.linksIn(source, [], {}, "modern", types);
+  assert.equal(links.find(item => source.slice(item.from, item.to) === "Schedule")?.typeSignature, "demo.Schedule");
+  assert.equal(links.find(item => source.slice(item.from, item.to) === "open")?.typeSignature, "demo.Phase");
+  assert.equal(navigation.linksIn(source, [], {}, "modern", [...types, ...types]).find(item =>
+    source.slice(item.from, item.to) === "Schedule")?.typeSignature, "demo.Schedule");
+  assert.equal(navigation.linksIn(source, [], {}, "modern", [...types, { ...types[0], signature: "other.Schedule" }])
+    .some(item => source.slice(item.from, item.to) === "Schedule"), false);
 });

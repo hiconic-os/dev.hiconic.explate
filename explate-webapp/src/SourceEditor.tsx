@@ -63,11 +63,11 @@ function templateHighlight(dialect: () => "classic" | "modern", functions: () =>
   }, { decorations: plugin => plugin.decorations });
 }
 
-function linkDecorations(view: EditorView, functions: ExplateFunction[], external: Record<string, string> = {}, dialect: "classic" | "modern" = "classic"): DecorationSet {
+function linkDecorations(view: EditorView, functions: ExplateFunction[], types: ExplateType[], external: Record<string, string> = {}, dialect: "classic" | "modern" = "classic"): DecorationSet {
   const source = view.state.doc.toString();
-  const decorations: Range<Decoration>[] = linksIn(source, functions, external, dialect).map(link => Decoration.mark({
-    class: link.path ? "cm-path-link-inline" : "cm-function-link-inline",
-    attributes: link.path ? { "data-path": link.path } : { "data-function": link.signature ?? "",
+  const decorations: Range<Decoration>[] = linksIn(source, functions, external, dialect, types).map(link => Decoration.mark({
+    class: link.path ? "cm-path-link-inline" : link.typeSignature ? "cm-type-link-inline" : "cm-function-link-inline",
+    attributes: link.path ? { "data-path": link.path } : link.typeSignature ? { "data-type": link.typeSignature } : { "data-function": link.signature ?? "",
       "data-member-receiver": link.memberReceiverPath ?? "",
       "data-function-name": link.functionName ?? "", "data-function-kind": link.functionKind ?? "" }
   }).range(link.from, link.to));
@@ -84,13 +84,13 @@ function insertSpaces(view: EditorView): boolean {
   return true;
 }
 
-function linkHighlight(functions: () => ExplateFunction[], bindings: () => Record<string, string>, dialect: () => "classic" | "modern") {
+function linkHighlight(functions: () => ExplateFunction[], types: () => ExplateType[], bindings: () => Record<string, string>, dialect: () => "classic" | "modern") {
   return ViewPlugin.fromClass(class {
     decorations: DecorationSet;
-    constructor(view: EditorView) { this.decorations = linkDecorations(view, functions(), bindings(), dialect()); }
+    constructor(view: EditorView) { this.decorations = linkDecorations(view, functions(), types(), bindings(), dialect()); }
     update(update: import("@codemirror/view").ViewUpdate) {
       if (update.docChanged || update.transactions.some(transaction => transaction.effects.some(effect => effect.is(refreshLinks))))
-        this.decorations = linkDecorations(update.view, functions(), bindings(), dialect());
+        this.decorations = linkDecorations(update.view, functions(), types(), bindings(), dialect());
     }
   }, { decorations: plugin => plugin.decorations });
 }
@@ -152,7 +152,8 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
   diagnostics: ExplateDiagnostic[]; rootType?: string; modelTypes?: ExplateType[]; functions?: ExplateFunction[];
   bindings?: Record<string, string>;
   resolveType?: (signature: string) => Promise<ExplateType>; onJump?: (path: string) => void;
-  onFunctionJump?: (signature: string, name?: string, kind?: string) => void }) {
+  onFunctionJump?: (signature: string, name?: string, kind?: string) => void;
+  onTypeJump?: (signature: string) => void }) {
   let host!: HTMLDivElement;
   let view: EditorView | undefined;
   let pointerInside = false;
@@ -176,7 +177,7 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
       doc: props.value,
       parent: host,
       extensions: [basicSetup, html(), syntaxHighlighting(colors), templateHighlight(() => props.dialect ?? "classic", () => list(props.functions)),
-        linkHighlight(() => list(props.functions), () => props.bindings ?? {}, () => props.dialect ?? "classic"), editorTheme,
+        linkHighlight(() => list(props.functions), () => list(props.modelTypes), () => props.bindings ?? {}, () => props.dialect ?? "classic"), editorTheme,
         autocompletion({ override: [completions] }), keymap.of([
           { key: "Tab", run: view => acceptCompletion(view) || insertSpaces(view) },
           { key: "Shift-Tab", run: indentLess },
@@ -190,6 +191,8 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
             const path = target.closest<HTMLElement>(".cm-path-link-inline")?.dataset.path;
             if (path) props.onJump?.(path);
             else {
+              const type = target.closest<HTMLElement>(".cm-type-link-inline")?.dataset.type;
+              if (type) { props.onTypeJump?.(type); event.preventDefault(); return true; }
               const functionLink = target.closest<HTMLElement>(".cm-function-link-inline");
               let signature = functionLink?.dataset.function;
               const receiver = functionLink?.dataset.memberReceiver;
@@ -224,7 +227,7 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
   });
 
   createEffect(() => {
-    props.functions; props.bindings; props.dialect;
+    props.functions; props.modelTypes; props.bindings; props.dialect;
     view?.dispatch({ effects: refreshLinks.of() });
   });
 
