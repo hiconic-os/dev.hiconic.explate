@@ -1,3 +1,9 @@
 <project name="jdbc-console-webapp" default="install" xmlns:bt="antlib:com.braintribe.build.ant.tasks">
 	<bt:import artifact="com.braintribe.devrock.ant:npm-web-app-ant-script#1.0"/>
+	<!-- The npm package is generated from the sibling model, which may be unchanged
+	     and therefore absent from a clean CI checkout's changed-artifact build. -->
+	<target name="compile" depends="build-local-api-model,npm-web-app-ant-script.compile"/>
+	<target name="build-local-api-model">
+		<ant antfile="../explate-api-model/build.xml" target="install" inheritAll="false"/>
+	</target>
 </project>
