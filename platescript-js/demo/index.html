@@ -1,9 +1,22 @@
 <!doctype html>
-<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><title>PlateScript · local demo</title></head>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><title>PlateScript · browser demo</title></head>
 <body><main>
-  <header><span class="brand">{ }</span><div><h1>PlateScript</h1><p>Local evaluation with a hiconic.js model instance</p></div></header>
-  <section class="layout"><div class="pane"><label for="source">HTML template</label><textarea id="source" spellcheck="false"></textarea>
-  <div class="controls"><button id="evaluate">Evaluate locally</button><span id="status"></span></div>
-  <label for="source-result">Result source</label><pre id="source-result"></pre></div>
-  <div class="pane"><label>Rendered HTML</label><iframe id="preview" sandbox="" title="Rendered HTML"></iframe><label>Model type</label><pre id="model"></pre><label>Input</label><pre id="input"></pre></div></section>
-</main><script type="module" src="./main.ts"></script></body></html>
+  <header class="topbar"><span class="brand">{ }</span><div class="title"><h1>PlateScript</h1><p>Modeled templates, evaluated in your browser</p></div><span class="local-badge">Local demo · no server</span></header>
+  <section class="intro"><div><h2>Explore a template</h2><p>Choose an example, change its source, then evaluate it against the sample <code>Resource</code> below. Output expressions use <code>${…}</code>; the result is escaped for HTML.</p></div><div class="intro-actions"><a href="#model">Inspect input model</a><a href="#syntax">Syntax guide</a></div></section>
+  <div class="workspace"><section class="pane editor-pane"><div class="pane-title"><div><h3>Template source</h3><span>HTML with PlateScript expressions</span></div><label class="example-label">Example <select id="example" aria-label="Example"></select></label></div>
+    <textarea id="source" spellcheck="false" aria-label="HTML template source"></textarea>
+    <div class="controls"><button id="evaluate">Evaluate</button><span id="status" role="status">Loading…</span></div><pre id="issues" class="issues" role="alert" hidden></pre>
+  </section><section class="pane output-pane"><div class="pane-title"><div><h3>Result</h3><span>Rendered HTML</span></div></div><iframe id="preview" sandbox="" title="Rendered HTML"></iframe><details><summary>Generated HTML</summary><pre id="source-result"></pre></details></section></div>
+  <section class="reference"><article class="pane" id="model"><div class="pane-title"><div><h3>Input model</h3><span id="model-name"></span></div></div><p>The sample is a real hiconic.js model instance. These properties can be reached from <code>input</code>.</p><div id="model-list" class="model-list"></div></article>
+    <article class="pane"><div class="pane-title"><div><h3>Sample input</h3><span>Values used for evaluation</span></div></div><pre id="input"></pre></article>
+    <article class="pane" id="syntax"><div class="pane-title"><div><h3>Syntax guide</h3><span>Starting points</span></div></div><dl><dt><code>${input.name}</code></dt><dd>Read a property and emit its value.</dd><dt><code>${input.created.format("dd.MM.yyyy")}</code></dt><dd>Call a member function on a value.</dd><dt><code>${input.fileSize > 100000 ? "Large" : "Small"}</code></dt><dd>Choose a value with a condition.</dd><dt><code>${(input.created + TimeSpan{2, ::day}).format("dd.MM.yyyy")}</code></dt><dd>Construct a time span and calculate a date.</dd></dl><p class="scope-note">This is a first browser implementation of the parser and evaluator. The full Explate guide also includes model navigation, completion, Word preview and visual editing.</p></article></section>
+</main><script>
+  window.addEventListener("error", event => {
+    const status = document.querySelector("#status");
+    if (status) { status.textContent = `Start failed: ${event.message}`; status.dataset.state = "error"; }
+  });
+  window.addEventListener("unhandledrejection", event => {
+    const status = document.querySelector("#status");
+    if (status) { status.textContent = `Start failed: ${event.reason?.message ?? event.reason}`; status.dataset.state = "error"; }
+  });
+</script><script type="module" src="./main.ts"></script></body></html>

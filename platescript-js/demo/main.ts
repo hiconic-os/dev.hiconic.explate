@@ -1,12 +1,16 @@
+import "@dev.hiconic/gm_gm-core-api";
 import { Resource } from "@dev.hiconic/gm_gm-core-api";
-import { HiconicTypeCatalog, evaluateTemplate, parseTemplate, validateExpression } from "../build/index.js";
+import { HiconicTypeCatalog, evaluateTemplate, parseTemplate, validateExpression, type PlateReason } from "../build/index.js";
 import "./style.css";
 
 const source = document.querySelector<HTMLTextAreaElement>("#source")!;
+const exampleSelect = document.querySelector<HTMLSelectElement>("#example")!;
 const preview = document.querySelector<HTMLIFrameElement>("#preview")!;
 const resultSource = document.querySelector<HTMLElement>("#source-result")!;
 const status = document.querySelector<HTMLElement>("#status")!;
-const modelView = document.querySelector<HTMLElement>("#model")!;
+const issues = document.querySelector<HTMLElement>("#issues")!;
+const modelView = document.querySelector<HTMLElement>("#model-list")!;
+const modelName = document.querySelector<HTMLElement>("#model-name")!;
 const inputView = document.querySelector<HTMLElement>("#input")!;
 
 const input = Resource.create();
@@ -18,29 +22,67 @@ input.created = new Date("2026-12-19T10:30:00Z");
 const typeSignature = Resource.getTypeSignature();
 const catalog = new HiconicTypeCatalog({ findType: signature => signature === typeSignature ? Resource : undefined });
 const reflected = catalog.resolve(typeSignature);
-modelView.textContent = `${typeSignature}\n${Object.entries(reflected?.properties ?? {}).map(([name, type]) => `${name}: ${type}`).join("\n")}`;
+modelName.textContent = typeSignature;
+for (const [name, type] of Object.entries(reflected?.properties ?? {})) {
+  const row = document.createElement("div");
+  row.className = "model-row";
+  const property = document.createElement("code");
+  property.textContent = name;
+  const value = document.createElement("span");
+  value.textContent = type;
+  row.append(property, value);
+  modelView.append(row);
+}
 inputView.textContent = `name: ${input.name}\nmimeType: ${input.mimeType}\ncreator: ${input.creator}\nfileSize: ${input.fileSize}\ncreated: ${input.created.toISOString()}`;
-source.value = `<article>\n  <h2>Resource: \${input.name}</h2>\n  <p>Created: \${input.created.format("dd.MM.yyyy")}</p>\n  <p>Type: \${input.mimeType}</p>\n  <p>Message: \${"Prepared by " + input.creator}</p>\n</article>`;
+
+const examples = [
+  { name: "Resource card", source: `<article>\n  <h2>Resource: \${input.name}</h2>\n  <p>Created: \${input.created.format("dd.MM.yyyy")}</p>\n  <p>Type: \${input.mimeType}</p>\n  <p>Prepared by \${input.creator}</p>\n</article>` },
+  { name: "Condition and text", source: `<article>\n  <h2>\${input.name}</h2>\n  <p>\${input.fileSize > 100000 ? "Large resource" : "Small resource"}</p>\n  <p>\${"Prepared by " + input.creator}</p>\n</article>` },
+  { name: "Date arithmetic", source: `<article>\n  <h2>Resource schedule</h2>\n  <p>Created: \${input.created.format("dd.MM.yyyy")}</p>\n  <p>Follow-up: \${(input.created + TimeSpan{2, ::day}).format("dd.MM.yyyy")}</p>\n</article>` },
+  { name: "Try an error", source: `<article>\n  <h2>Find the problem</h2>\n  <p>\${input.unknownProperty}</p>\n</article>` }
+];
+for (const [index, example] of examples.entries()) {
+  const option = document.createElement("option");
+  option.value = String(index);
+  option.textContent = example.name;
+  exampleSelect.append(option);
+}
+source.value = examples[0].source;
+
+function displayReasons(reasons: PlateReason[]) {
+  issues.hidden = false;
+  issues.textContent = reasons.map(reason => {
+    const line = source.value.slice(0, reason.range.from).split("\n").length;
+    const column = reason.range.from - source.value.lastIndexOf("\n", reason.range.from - 1);
+    return `${reason.type} · line ${line}, column ${column}: ${reason.text}`;
+  }).join("\n");
+  status.textContent = `${reasons.length} issue${reasons.length === 1 ? "" : "s"} · see details below`;
+  status.dataset.state = "error";
+  resultSource.textContent = "";
+  preview.srcdoc = "";
+}
 
 function render() {
-  const parsed = parseTemplate(source.value);
-  const reasons = [...parsed.reasons];
-  if (parsed.value) for (const segment of parsed.value.segments) if (segment.kind !== "text")
-    reasons.push(...validateExpression(segment.expression, typeSignature, catalog));
-  if (reasons.length) {
-    status.textContent = `${reasons.length} issue(s)`;
-    resultSource.textContent = reasons.map(reason => `${reason.type} at ${reason.range.from}: ${reason.text}`).join("\n");
-    preview.srcdoc = ""; return;
+  try {
+    const parsed = parseTemplate(source.value);
+    const reasons = [...parsed.reasons];
+    if (parsed.value) for (const segment of parsed.value.segments) if (segment.kind !== "text")
+      reasons.push(...validateExpression(segment.expression, typeSignature, catalog));
+    if (reasons.length) { displayReasons(reasons); return; }
+    const evaluated = evaluateTemplate(parsed.value!, { input, inputType: typeSignature, types: catalog, zone: "UTC" }, "html");
+    if (evaluated.reasons.length) { displayReasons(evaluated.reasons); return; }
+    issues.hidden = true;
+    issues.textContent = "";
+    status.textContent = "Evaluated in this browser";
+    status.dataset.state = "success";
+    resultSource.textContent = evaluated.value!;
+    preview.srcdoc = `<style>body{font:15px/1.5 system-ui,sans-serif;color:#243037;padding:16px;background:#fff}article{max-width:620px;margin:auto}h2{color:#126a78}</style>${evaluated.value!}`;
+  } catch (error) {
+    displayReasons([{ type: "EvaluationError", text: error instanceof Error ? error.message : String(error), range: { from: 0, to: 0 } }]);
   }
-  const evaluated = evaluateTemplate(parsed.value!, { input, inputType: typeSignature, types: catalog, zone: "UTC" }, "html");
-  if (evaluated.reasons.length) {
-    status.textContent = `${evaluated.reasons.length} issue(s)`;
-    resultSource.textContent = evaluated.reasons.map(reason => `${reason.type} at ${reason.range.from}: ${reason.text}`).join("\n");
-    preview.srcdoc = ""; return;
-  }
-  status.textContent = "Evaluated in this browser";
-  resultSource.textContent = evaluated.value!;
-  preview.srcdoc = `<style>body{font:15px/1.5 system-ui,sans-serif;color:#243037;padding:16px}</style>${evaluated.value!}`;
 }
+exampleSelect.addEventListener("change", () => { source.value = examples[Number(exampleSelect.value)].source; render(); });
+source.addEventListener("input", () => { status.textContent = "Changed · press Evaluate"; status.dataset.state = "pending"; });
+source.addEventListener("keydown", event => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") render(); });
 document.querySelector<HTMLButtonElement>("#evaluate")!.addEventListener("click", render);
 render();
