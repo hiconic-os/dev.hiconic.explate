@@ -13,6 +13,10 @@ public interface ExplateProperty extends GenericEntity {
     String getTypeSignature();
     void setTypeSignature(String typeSignature);
 
+    /** Persisted model type when the template sees a projected type. */
+    String getStorageTypeSignature();
+    void setStorageTypeSignature(String storageTypeSignature);
+
     String getDeclaringType();
     void setDeclaringType(String declaringType);
 

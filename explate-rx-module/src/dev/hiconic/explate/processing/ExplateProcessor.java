@@ -158,6 +158,9 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         result.setDefaultLocale(defaults.getLocale());
         result.setDefaultZoneId(defaults.getZoneId());
         result.setDefaultDatePattern(defaults.getDatePattern());
+        result.setDefaultTemporalDatePattern(defaults.getTemporalDatePattern());
+        result.setDefaultTemporalTimePattern(defaults.getTemporalTimePattern());
+        result.setDefaultTemporalDateTimePattern(defaults.getTemporalDateTimePattern());
         result.setDefaultNumberPattern(defaults.getNumberPattern());
         return result;
     }
@@ -195,11 +198,14 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
                         ExplateProperty p = ExplateProperty.T.create();
                         p.setName(property.getName());
                         p.setDeclaringType(property.asGmProperty().getDeclaringType().getTypeSignature());
-                        p.setTypeSignature(property.asGmProperty().getType().getTypeSignature());
+                        var propertyMd = cmd.getMetaData().entityType(entity).property(property.asGmProperty());
+                        var storageType = entity.findProperty(property.getName()).getType();
+                        var templateType = dev.hiconic.template.impl.TemplateTemporalProjection.effectiveType(storageType, propertyMd);
+                        p.setTypeSignature(templateType.getTypeSignature());
+                        if (templateType != storageType) p.setStorageTypeSignature(storageType.getTypeSignature());
                         p.setKind("property");
                         p.setDescription(description(cmd.getMetaData().entityType(entity)
                                 .property(property.asGmProperty()).meta(Description.T).exclusive()));
-                        var propertyMd = cmd.getMetaData().entityType(entity).property(property.asGmProperty());
                         p.setMandatory(propertyMd.is(Mandatory.T));
                         p.setTimeZoneless(propertyMd.is(TimeZoneless.T));
                         Temporal temporal = propertyMd.meta(Temporal.T).exclusive();
@@ -248,6 +254,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
 	private static boolean isBuiltInOrResource(String signature) {
 		GenericModelType type = GMF.getTypeReflection().findType(signature);
 		return type != null && (type instanceof CollectionType || type instanceof MapType
+				|| dev.hiconic.template.impl.TemplateTemporalProjection.isTemporal(type)
 				|| com.braintribe.model.resource.Resource.T.getTypeSignature().equals(signature)
 				|| isTimeModelType(signature)
 				|| java.util.Set.of("string", "integer", "long", "float", "double", "decimal", "boolean", "date", "object")

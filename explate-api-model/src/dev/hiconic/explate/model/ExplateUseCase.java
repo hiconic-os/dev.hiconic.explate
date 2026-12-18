@@ -58,6 +58,13 @@ public interface ExplateUseCase extends GenericEntity {
     String getDefaultDatePattern();
     void setDefaultDatePattern(String defaultDatePattern);
 
+    String getDefaultTemporalDatePattern();
+    void setDefaultTemporalDatePattern(String pattern);
+    String getDefaultTemporalTimePattern();
+    void setDefaultTemporalTimePattern(String pattern);
+    String getDefaultTemporalDateTimePattern();
+    void setDefaultTemporalDateTimePattern(String pattern);
+
     String getDefaultNumberPattern();
     void setDefaultNumberPattern(String defaultNumberPattern);
 

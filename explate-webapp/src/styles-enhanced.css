@@ -257,6 +257,8 @@ aside p { line-height: 1.65; color: #a4b5c8; }
 .type-glyph.enum { background: #3b2852; color: #dbb0f3; }
 .type-glyph svg { display: block; margin: 0; }
 .type-reference { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px; font-family: "JetBrains Mono Variable", ui-monospace, monospace; color: #a9c5d0; }
+.storage-type, .property-storage-type > span:last-child { color: var(--muted, #8b9aa8); font-size: .88em; }
+.property-storage-type { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
 .type-reference > .type-glyph { margin-right: 4px; }
 .type-reference .type-reference > .type-glyph { margin: 0 2px 0 5px; }
 .type-reference .type-link { color: #91d6cf; font: inherit; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px; }
