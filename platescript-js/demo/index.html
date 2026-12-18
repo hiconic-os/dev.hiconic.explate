@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><title>PlateScript · local demo</title></head>
+<body><main>
+  <header><span class="brand">{ }</span><div><h1>PlateScript</h1><p>Local evaluation with a hiconic.js model instance</p></div></header>
+  <section class="layout"><div class="pane"><label for="source">HTML template</label><textarea id="source" spellcheck="false"></textarea>
+  <div class="controls"><button id="evaluate">Evaluate locally</button><span id="status"></span></div>
+  <label for="source-result">Result source</label><pre id="source-result"></pre></div>
+  <div class="pane"><label>Rendered HTML</label><iframe id="preview" sandbox="" title="Rendered HTML"></iframe><label>Model type</label><pre id="model"></pre><label>Input</label><pre id="input"></pre></div></section>
+</main><script type="module" src="./main.ts"></script></body></html>

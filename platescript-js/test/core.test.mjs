@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { HiconicTypeCatalog, PlateParseTask, PlateEvaluationTask, evaluateExpression, evaluateTemplate, parseExpression,
+  parseTemplate, validateExpression } from "../build/index.js";
+import { Resource } from "@dev.hiconic/gm_gm-core-api";
+
+const model = new HiconicTypeCatalog({ findType(signature) {
+  if (signature === "demo.Order") return {
+    getTypeSignature: () => signature, getTypeCode: () => "entityType",
+    getProperties: () => [{ getName: () => "name", getType: () => ({ getTypeSignature: () => "string" }) },
+      { getName: () => "day", getType: () => ({ getTypeSignature: () => "date" }) }]
+  };
+  if (signature === "demo.Unit") return { getTypeSignature: () => signature, getTypeCode: () => "enumType",
+    getEnumValues: () => [{ name: () => "day" }, { name: () => "hour" }] };
+  return undefined;
+} });
+
+test("the parser resumes across tiny source slices without losing positions", () => {
+  const source = '<p>${input.name + "!"}</p>';
+  const task = new PlateParseTask(source);
+  let state; let steps = 0;
+  do { state = task.step(2); steps++; } while (!state.done);
+  assert.ok(steps > 5);
+  assert.deepEqual(state.result, parseTemplate(source));
+  assert.equal(state.result.value.segments[1].range.from, 3);
+});
+
+test("native evaluation escapes HTML and preserves plain text", () => {
+  const context = { input: { name: "Ada & Grace" } };
+  assert.equal(evaluateTemplate("<p>${input.name}</p>", context, "html").value, "<p>Ada &amp; Grace</p>");
+  assert.equal(evaluateTemplate("Hello ${input.name}", context).value, "Hello Ada & Grace");
+});
+
+test("model reflection drives property and qualified enum validation", () => {
+  assert.deepEqual(validateExpression(parseExpression("input.name").value, "demo.Order", model), []);
+  assert.match(validateExpression(parseExpression("input.missing").value, "demo.Order", model)[0].text, /Unknown property/);
+  assert.match(validateExpression(parseExpression("demo.Unit::days").value, "demo.Order", model)[0].text, /Unknown constant/);
+});
+
+test("the live hiconic.js collection wrapper exposes reflected properties", () => {
+  const signature = Resource.getTypeSignature();
+  const actual = new HiconicTypeCatalog({ findType: name => name === signature ? Resource : undefined });
+  assert.equal(actual.resolve(signature).properties.name, "string");
+  assert.equal(actual.resolve(signature).properties.created, "date");
+  assert.deepEqual(validateExpression(parseExpression("input.name").value, signature, actual), []);
+});
+
+test("modeled temporal projection preserves its entity type", () => {
+  const type = { create: () => ({ value: new Date(0), entityType: () => type }) };
+  const original = type.create(); original.value = new Date("2026-07-10T00:00:00Z");
+  const result = evaluateExpression(parseExpression("input.day + TimeSpan{5, ::day}").value, { input: { day: original } });
+  assert.equal(result.reasons.length, 0);
+  assert.equal(result.value.entityType(), type);
+  assert.equal(result.value.value.toISOString(), "2026-07-15T00:00:00.000Z");
+});
+
+test("missing temporal unit is a precise local reason", () => {
+  const source = "${input.day + TimeSpan{5}}";
+  const parsed = parseTemplate(source);
+  assert.equal(parsed.reasons.length, 0);
+  const evaluation = evaluateTemplate(parsed.value, { input: { day: new Date("2026-07-10T00:00:00Z") } });
+  assert.match(evaluation.reasons[0].text, /requires a unit/);
+});
+
+test("date arithmetic and member calls preserve their receiver", () => {
+  const context = { input: { day: new Date("2026-07-10T00:00:00Z") }, zone: "UTC" };
+  const result = evaluateTemplate('${(input.day + TimeSpan{5, ::day}).format("dd.MM.yyyy")}', context);
+  assert.equal(result.value, "15.07.2026");
+});
+
+test("modelled functions can be implemented in PlateScript itself", () => {
+  const context = { input: { name: "Ada" }, functions: [{ name: "greet", parameters: ["person"],
+    resultType: "string", source: '"Hello " + person' }] };
+  assert.equal(evaluateTemplate("${greet(input.name)}", context).value, "Hello Ada");
+});
+
+test("evaluation can resume by segment budget", () => {
+  const parsed = parseTemplate("A${input.name}B${input.name}C").value;
+  const task = new PlateEvaluationTask(parsed, { input: { name: "!" } });
+  assert.equal(task.step(1).done, false);
+  let result; do result = task.step(1); while (!result.done);
+  assert.equal(result.result.value, "A!B!C");
+});
+
+test("unsupported structural instructions fail explicitly", () => {
+  assert.match(parseTemplate("%(forEach(const x in input.items))").reasons[0].text, /structural/);
+});

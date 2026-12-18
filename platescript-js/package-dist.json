@@ -1,0 +1,13 @@
+{
+  "name": "@dev.hiconic/platescript",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Local-first PlateScript parser and evaluator for modeled templates",
+  "license": "Apache-2.0",
+  "repository": { "type": "git", "url": "git+https://github.com/hiconic-os/dev.hiconic.explate.git" },
+  "publishConfig": { "access": "public" },
+  "exports": {
+    ".": { "types": "./build/index.d.ts", "default": "./build/index.js" }
+  },
+  "files": ["build", "README.md", "LICENSE"]
+}

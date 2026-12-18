@@ -1,0 +1,19 @@
+<project name="platescript-js" default="install" xmlns:bt="antlib:com.braintribe.build.ant.tasks">
+  <bt:import artifact="com.braintribe.devrock.ant:npm-library-ant-script#1.0" useCase="DEVROCK"/>
+  <target name="compile" depends="init">
+    <exec executable="npm" failonerror="true"><arg value="ci"/><arg value="--no-audit"/><arg value="--no-fund"/></exec>
+    <exec executable="npm" failonerror="true"><arg value="run"/><arg value="build"/></exec>
+  </target>
+  <target name="test" depends="init">
+    <exec executable="node" failonerror="true"><arg value="test/core.test.mjs"/></exec>
+  </target>
+  <target name="dist" depends="clean,compile">
+    <mkdir dir="dist/npm"/>
+    <copy file="package-dist.json" tofile="dist/npm/package.json"/>
+    <copy file=".npmrc" tofile="dist/npm/.npmrc"/>
+    <copy file="README.md" tofile="dist/npm/README.md"/>
+    <copy file="../LICENSE" tofile="dist/npm/LICENSE"/>
+    <copy todir="dist/npm/build"><fileset dir="build"/></copy>
+    <replace file="dist/npm/package.json" token="&quot;version&quot;: &quot;1.0.0&quot;" value="&quot;version&quot;: &quot;${pom.project.version}&quot;"/>
+  </target>
+</project>
