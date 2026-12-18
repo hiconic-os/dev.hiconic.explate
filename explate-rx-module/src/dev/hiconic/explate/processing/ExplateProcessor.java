@@ -23,6 +23,10 @@ import com.braintribe.model.generic.reflection.EntityType;
 import com.braintribe.model.generic.reflection.EnumType;
 import com.braintribe.model.generic.reflection.GenericModelType;
 import com.braintribe.model.generic.reflection.MapType;
+import com.braintribe.model.time.DateOffset;
+import com.braintribe.model.time.DateOffsetUnit;
+import com.braintribe.model.time.TimeSpan;
+import com.braintribe.model.time.TimeUnit;
 import com.braintribe.model.generic.annotation.meta.PositionalArguments;
 import com.braintribe.model.generic.annotation.meta.Alias;
 import com.braintribe.model.meta.data.prompt.Description;
@@ -203,17 +207,35 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
                             p.setTemporalType(temporal.getTemporalType().name());
                         return p;
                     }).sorted(Comparator.comparing(ExplateProperty::getName)).toList());
+            } else if (isTimeModelType(signature)) {
+                result.setProperties(entity.getProperties().stream()
+                        .filter(property -> !List.of("id", "globalId", "partition").contains(property.getName()))
+                        .map(property -> {
+                            ExplateProperty p = ExplateProperty.T.create();
+                            p.setName(property.getName());
+                            p.setDeclaringType(property.getDeclaringType().getTypeSignature());
+                            p.setTypeSignature(property.getType().getTypeSignature());
+                            p.setKind("property");
+                            return p;
+                        }).sorted(Comparator.comparing(ExplateProperty::getName)).toList());
             }
         } else if (reflected instanceof EnumType<?> enumType) {
             EnumTypeOracle typeOracle = oracle.findEnumTypeOracle(signature);
             CmdResolver cmd = definition.inputCmdResolver();
-            result.setDescription(description(cmd.getMetaData().enumType(enumType).meta(Description.T).exclusive()));
-            result.setEnumConstants(typeOracle.getConstants().asGmEnumConstants().map(constant -> {
-                ExplateEnumConstant value = ExplateEnumConstant.T.create();
-                value.setName(constant.getName());
-                value.setDescription(description(cmd.getMetaData().enumConstant(constant).meta(Description.T).exclusive()));
-                return value;
-            }).toList());
+            if (typeOracle != null) {
+                result.setDescription(description(cmd.getMetaData().enumType(enumType).meta(Description.T).exclusive()));
+                result.setEnumConstants(typeOracle.getConstants().asGmEnumConstants().map(constant -> {
+                    ExplateEnumConstant value = ExplateEnumConstant.T.create();
+                    value.setName(constant.getName());
+                    value.setDescription(description(cmd.getMetaData().enumConstant(constant).meta(Description.T).exclusive()));
+                    return value;
+                }).toList());
+            } else if (isTimeModelType(signature))
+                result.setEnumConstants(java.util.Arrays.stream(enumType.getEnumValues()).map(constant -> {
+                    ExplateEnumConstant value = ExplateEnumConstant.T.create();
+                    value.setName(constant.name());
+                    return value;
+                }).toList());
         } else if (reflected instanceof MapType map) {
             result.setKeyType(map.getKeyType().getTypeSignature());
             result.setValueType(map.getValueType().getTypeSignature());
@@ -227,8 +249,14 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
 		GenericModelType type = GMF.getTypeReflection().findType(signature);
 		return type != null && (type instanceof CollectionType || type instanceof MapType
 				|| com.braintribe.model.resource.Resource.T.getTypeSignature().equals(signature)
+				|| isTimeModelType(signature)
 				|| java.util.Set.of("string", "integer", "long", "float", "double", "decimal", "boolean", "date", "object")
 						.contains(type.getTypeSignature()));
+	}
+
+	private static boolean isTimeModelType(String signature) {
+		return TimeSpan.T.getTypeSignature().equals(signature) || TimeUnit.T.getTypeSignature().equals(signature)
+				|| DateOffset.T.getTypeSignature().equals(signature) || DateOffsetUnit.T.getTypeSignature().equals(signature);
 	}
 
 	private static String memberPattern(MemberTypePattern pattern) {
