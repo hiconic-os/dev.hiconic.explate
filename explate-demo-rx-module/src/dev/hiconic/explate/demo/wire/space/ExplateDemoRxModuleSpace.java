@@ -244,8 +244,8 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
         itinerary.setTravelDay(Date.from(Instant.parse("2026-07-10T00:00:00Z")));
         itinerary.setBoardingTime(Date.from(Instant.parse("1970-01-01T08:15:00Z")));
         itinerary.setDepartureLocal(Date.from(Instant.parse("2026-07-10T09:30:00Z")));
-        itinerary.setBookingDeadline(Date.from(Instant.parse("2026-07-05T22:00:00Z")));
-        itinerary.setCheckInCutoff(Date.from(Instant.parse("1970-01-01T07:45:00Z")));
+        itinerary.setBookingDeadline(Date.from(Instant.parse("2026-07-05T10:00:00Z")));
+        itinerary.setCheckInCutoff(Date.from(Instant.parse("1970-01-01T06:45:00Z")));
         itinerary.setPublishedAt(Date.from(Instant.parse("2026-06-18T14:00:00Z")));
         return itinerary;
     }
