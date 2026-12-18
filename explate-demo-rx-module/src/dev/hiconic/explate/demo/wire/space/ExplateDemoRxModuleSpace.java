@@ -4,6 +4,10 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.util.Date;
+import java.util.Locale;
 
 import com.braintribe.model.meta.GmMetaModel;
 import com.braintribe.model.processing.meta.cmd.CmdResolver;
@@ -21,12 +25,14 @@ import dev.hiconic.explate.demo.model.Greeting;
 import dev.hiconic.explate.demo.model.Order;
 import dev.hiconic.explate.demo.model.OrderLine;
 import dev.hiconic.explate.demo.model.OrderStatus;
+import dev.hiconic.explate.demo.model.TravelItinerary;
 import dev.hiconic.explate.demo.processing.GreetingEvaluator;
 import dev.hiconic.explate.model.ExplateLocalizedText;
 import dev.hiconic.template.api.TemplateFactories;
 import dev.hiconic.template.api.MemberFunctionTypes;
 import dev.hiconic.template.model.core.MemberFunctionDefinition;
 import dev.hiconic.template.api.TemplateSyntaxDialect;
+import dev.hiconic.template.api.TemplateDefaults;
 import dev.hiconic.template.model.core.TemplateNode;
 import hiconic.rx.module.api.wire.RxModuleContract;
 
@@ -56,6 +62,28 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                 .inputCmdResolver(inputCmd)
                 .expertCmdResolver(expertCmd)
                 .syntaxDialect(TemplateSyntaxDialect.MODERN);
+
+        CmdResolver travelCmd = CmdResolverImpl.create(new BasicModelOracle(TravelItinerary.T.getModel().getMetaModel())).done();
+        var travelFactory = TemplateFactories.html().inputCmdResolver(travelCmd).expertCmdResolver(expertCmd)
+                .defaults(TemplateDefaults.builder().locale(Locale.GERMANY).zone(ZoneId.of("Europe/Berlin")).build())
+                .syntaxDialect(TemplateSyntaxDialect.MODERN);
+        explate.registry().register(new ExplateUseCaseDefinition(
+                "travel-itinerary", "Travel itinerary", "Explore local and zoned dates, times and date-times in a real itinerary.",
+                "calendar", TravelItinerary.T, "html", travelFactory, travelCmd, expertCmd,
+                this::exampleItinerary,
+                """
+                <article>
+                  <h1>Reiseplan: ${input.destination}</h1>
+                  <p>Reisetag: ${input.travelDay}</p>
+                  <p>Boarding (lokale Uhrzeit): ${input.boardingTime}</p>
+                  <p>Abflug (lokal): ${input.departureLocal}</p>
+                  <p>Buchungsschluss (Zonendatum): ${input.bookingDeadline}</p>
+                  <p>Check-in-Schluss (Zonenuhrzeit): ${input.checkInCutoff}</p>
+                  <p>Veröffentlicht (Zonendatum und -zeit): ${input.publishedAt}</p>
+                  <p>Fünf Tage vor der Reise: ${input.travelDay - TimeSpan{5, ::day}}</p>
+                  <p>Formatiert: ${(input.travelDay + TimeSpan{5, ::day}).format("dd.MM.yyyy")}</p>
+                </article>
+                """.strip(), Map.of(), translations("travel-itinerary")));
 
         explate.registry().register(new ExplateUseCaseDefinition(
                 "sample-order", "Sample order", "Explore a customer, nested address, line items and a demo greeting function.",
@@ -164,6 +192,7 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
 
     private List<ExplateLocalizedText> translations(String id) {
         return switch (id) {
+            case "travel-itinerary" -> List.of(tr("de", "Reiseplan", "Erkunde lokale und zonengebundene Datums-, Uhrzeit- und Zeitstempelwerte anhand einer Reise."));
             case "modern-language" -> List.of(tr("de", "Neue Sprache", "Operatoren, lokale Bindungen, Bedingungen, Schleifen und stille Sprachblöcke ausprobieren."));
             case "visual-order" -> List.of(
                     tr("de", "Visuelle Bestellung", "Bearbeite Tabelle und Liste visuell und wiederhole Zeilen und Einträge aus dem Bestellmodell."),
@@ -207,6 +236,18 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
         text.setName(name);
         text.setDescription(description);
         return text;
+    }
+
+    private TravelItinerary exampleItinerary() {
+        TravelItinerary itinerary = TravelItinerary.T.create();
+        itinerary.setDestination("Berlin–Lissabon");
+        itinerary.setTravelDay(Date.from(Instant.parse("2026-07-10T00:00:00Z")));
+        itinerary.setBoardingTime(Date.from(Instant.parse("1970-01-01T08:15:00Z")));
+        itinerary.setDepartureLocal(Date.from(Instant.parse("2026-07-10T09:30:00Z")));
+        itinerary.setBookingDeadline(Date.from(Instant.parse("2026-07-05T22:00:00Z")));
+        itinerary.setCheckInCutoff(Date.from(Instant.parse("1970-01-01T07:45:00Z")));
+        itinerary.setPublishedAt(Date.from(Instant.parse("2026-06-18T14:00:00Z")));
+        return itinerary;
     }
 
     private Map<String, ExplateFunctionHelp> functionHelp(String namePath, String linesPath) {

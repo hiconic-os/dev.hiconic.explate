@@ -1,14 +1,14 @@
 import { createEffect, onCleanup, onMount } from "solid-js";
 import { EditorView, Decoration, ViewPlugin, keymap, type DecorationSet } from "@codemirror/view";
-import { StateEffect, type Range } from "@codemirror/state";
+import { EditorSelection, StateEffect, type Range } from "@codemirror/state";
 import { syntaxHighlighting, HighlightStyle } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { basicSetup } from "codemirror";
 import { html } from "@codemirror/lang-html";
 import { acceptCompletion, autocompletion, type CompletionContext } from "@codemirror/autocomplete";
-import { indentMore, indentLess } from "@codemirror/commands";
+import { indentLess } from "@codemirror/commands";
 import { setDiagnostics, type Diagnostic } from "@codemirror/lint";
-import type { ExplateFunction, ExplateType } from "@dev.hiconic/explate_explate-api-model";
+import type { ExplateFunction, ExplateProperty, ExplateType } from "@dev.hiconic/explate_explate-api-model";
 import type { ExplateDiagnostic } from "./api";
 import { functionReferences, templateRanges, unquoted } from "./templateSyntax";
 import { completionAt, linksIn } from "./templateNavigation";
@@ -67,13 +67,22 @@ function linkDecorations(view: EditorView, functions: ExplateFunction[], externa
   const source = view.state.doc.toString();
   const decorations: Range<Decoration>[] = linksIn(source, functions, external, dialect).map(link => Decoration.mark({
     class: link.path ? "cm-path-link-inline" : "cm-function-link-inline",
-    attributes: link.path ? { "data-path": link.path } : { "data-function": link.signature!,
+    attributes: link.path ? { "data-path": link.path } : { "data-function": link.signature ?? "",
+      "data-member-receiver": link.memberReceiverPath ?? "",
       "data-function-name": link.functionName ?? "", "data-function-kind": link.functionKind ?? "" }
   }).range(link.from, link.to));
   return Decoration.set(decorations, true);
 }
 
 const refreshLinks = StateEffect.define<void>();
+
+function insertSpaces(view: EditorView): boolean {
+  view.dispatch(view.state.update(view.state.changeByRange(range => ({
+    changes: { from: range.from, to: range.to, insert: "    " },
+    range: EditorSelection.cursor(range.from + 4)
+  })), { scrollIntoView: true, userEvent: "input" }));
+  return true;
+}
 
 function linkHighlight(functions: () => ExplateFunction[], bindings: () => Record<string, string>, dialect: () => "classic" | "modern") {
   return ViewPlugin.fromClass(class {
@@ -169,7 +178,7 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
       extensions: [basicSetup, html(), syntaxHighlighting(colors), templateHighlight(() => props.dialect ?? "classic", () => list(props.functions)),
         linkHighlight(() => list(props.functions), () => props.bindings ?? {}, () => props.dialect ?? "classic"), editorTheme,
         autocompletion({ override: [completions] }), keymap.of([
-          { key: "Tab", run: view => acceptCompletion(view) || indentMore(view) },
+          { key: "Tab", run: view => acceptCompletion(view) || insertSpaces(view) },
           { key: "Shift-Tab", run: indentLess },
         ]),
         EditorView.domEventHandlers({
@@ -182,9 +191,21 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
             if (path) props.onJump?.(path);
             else {
               const functionLink = target.closest<HTMLElement>(".cm-function-link-inline");
-              const signature = functionLink?.dataset.function;
-              if (!signature) return false;
-              props.onFunctionJump?.(signature, functionLink?.dataset.functionName, functionLink?.dataset.functionKind);
+              let signature = functionLink?.dataset.function;
+              const receiver = functionLink?.dataset.memberReceiver;
+              if (!signature && receiver && props.resolveType) {
+                void (async () => {
+                  let type = props.modelTypes?.find(item => item.signature === props.rootType)
+                    ?? (props.rootType ? await props.resolveType!(props.rootType) : undefined);
+                  for (const part of receiver.split(".").slice(1)) {
+                    const property = list<ExplateProperty>(type?.properties).find(item => item.name === part);
+                    type = property ? await props.resolveType!(property.typeSignature) : undefined;
+                  }
+                  signature = list<ExplateFunction>(type?.memberFunctions).find(item => item.name === functionLink?.dataset.functionName)?.typeSignature;
+                  if (signature) props.onFunctionJump?.(signature, functionLink?.dataset.functionName, "member");
+                })();
+              } else if (signature) props.onFunctionJump?.(signature, functionLink?.dataset.functionName, functionLink?.dataset.functionKind);
+              else return false;
             }
             event.preventDefault(); return true;
           }

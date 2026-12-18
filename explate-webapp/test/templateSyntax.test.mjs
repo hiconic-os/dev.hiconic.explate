@@ -283,3 +283,28 @@ test("modern instruction names use lower camel case and preserve their binding",
   assert.equal(links.find(item => item.from === source.indexOf("line)"))?.path, "input.lines");
   assert.equal(links.find(item => item.from === source.indexOf("product"))?.path, "input.lines.product");
 });
+
+test("temporal enum literals and grouped member calls offer completion and links", async () => {
+  const types = [
+    { signature: "Travel", properties: [{ name: "travelDay", typeSignature: "dev.hiconic.temporal.model.LocalDate" }] },
+    { signature: "dev.hiconic.temporal.model.LocalDate", properties: [], memberFunctions: [
+      { name: "format", typeSignature: "dev.hiconic.template.TemporalFormat", resultType: "string" }] },
+    { signature: "com.braintribe.model.time.TimeUnit", kind: "enum", enumConstants: [
+      { name: "day" }, { name: "hour" }] }
+  ];
+  const enumSource = "${input.travelDay + TimeSpan{5, ::d}}";
+  const enumPosition = enumSource.indexOf("::d") + 3;
+  const enumCompletion = await navigation.completionAt(enumSource, enumPosition, "Travel", types, functions, undefined, {}, "modern");
+  assert.equal(enumCompletion?.options.find(item => item.label === "day")?.type, "property");
+  const qualified = "${input.travelDay + TimeSpan{5, com.braintribe.model.time.TimeUnit::d}}";
+  const qualifiedPosition = qualified.indexOf("::d") + 3;
+  assert.equal((await navigation.completionAt(qualified, qualifiedPosition, "Travel", types, functions, undefined, {}, "modern"))
+    ?.options.find(item => item.label === "day")?.type, "property");
+  const memberSource = "${(input.travelDay + TimeSpan{5, ::day}).f}";
+  const memberPosition = memberSource.indexOf(".f}") + 2;
+  assert.equal((await navigation.completionAt(memberSource, memberPosition, "Travel", types, functions, undefined, {}, "modern"))
+    ?.options.find(item => item.label === "format()")?.type, "member");
+  const linkSource = memberSource.replace(".f}", ".format(\"dd.MM.yyyy\")}");
+  assert.equal(navigation.linksIn(linkSource, functions, {}, "modern").find(item =>
+    linkSource.slice(item.from, item.to) === "format")?.memberReceiverPath, "input.travelDay");
+});

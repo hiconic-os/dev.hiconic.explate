@@ -1,8 +1,16 @@
-import type { ExplateFunction, ExplateProperty, ExplateType } from "@dev.hiconic/explate_explate-api-model";
+import type { ExplateEnumConstant, ExplateFunction, ExplateProperty, ExplateType } from "@dev.hiconic/explate_explate-api-model";
 import { functionReferences, modernName, templateRanges, unquoted } from "./templateSyntax";
 
-export type TemplateLink = { from: number; to: number; path?: string; signature?: string; functionName?: string; functionKind?: string };
+export type TemplateLink = { from: number; to: number; path?: string; signature?: string; functionName?: string; functionKind?: string; memberReceiverPath?: string };
 export type TemplateCompletion = { from: number; options: { label: string; detail?: string; type: "property" | "function" | "member" }[] };
+
+// A grouped expression keeps the type of its left operand for the temporal
+// arithmetic shown in the guide. Keep the receiver separate from the member
+// token so completion works before the call is complete.
+function groupedTemporalReceiver(code: string): { path: string; prefix: string } | undefined {
+  const match = /\(\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*[+-]\s*TimeSpan\{[^{}]*\}\s*\)\.([A-Za-z_]\w*)?$/.exec(code);
+  return match ? { path: match[1], prefix: match[2] ?? "" } : undefined;
+}
 
 const list = <T,>(value: Iterable<T> | null | undefined): T[] => value ? Array.from(value) : [];
 const element = (signature: string) => signature.match(/<([^,>]+)/)?.[1] ?? signature;
@@ -166,6 +174,13 @@ export function linksIn(source: string, functions: ExplateFunction[], external: 
   const links: TemplateLink[] = references.map(item => ({ ...item }));
   for (const range of templateRanges(source)) {
     const code = unquoted(source.slice(range.from, range.to));
+    if (dialect === "modern") for (const match of code.matchAll(/\(\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*[+-]\s*TimeSpan\{[^{}]*\}\s*\)\.([A-Za-z_]\w*)\s*\(/g)) {
+      const name = match[2];
+      const nameOffset = (match.index ?? 0) + match[0].lastIndexOf(name);
+      const path = canonicalPath(match[1], bindingsAt(source, range.from + nameOffset, functions, external, dialect));
+      if (path) links.push({ from: range.from + nameOffset, to: range.from + nameOffset + name.length,
+        memberReceiverPath: path, functionName: name, functionKind: "member" });
+    }
     if (dialect === "modern" && range.opening === "%(") {
       const declaration = modernForEachDeclaration(code);
       if (declaration) {
@@ -216,13 +231,27 @@ export async function completionAt(source: string, position: number, rootType: s
   const active = templateRanges(source.slice(0, position)).at(-1);
   if (!active || active.to !== position) return;
   const code = unquoted(source.slice(active.from, position));
+  const reflected = async (signature: string | undefined) => signature
+    ? modelTypes.find(item => item.signature === signature)
+      ?? (resolveType ? await resolveType(signature).catch(() => undefined) : undefined)
+    : undefined;
+  const enumLiteral = /(?:(\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)?)::([A-Za-z_]\w*)?$/.exec(code);
+  if (enumLiteral) {
+    let signature: string | undefined = enumLiteral[1];
+    if (!signature) {
+      const owner = /\b(TimeSpan|DateOffset)\s*\{[^{}]*$/.exec(code.slice(0, enumLiteral.index));
+      signature = owner?.[1] === "TimeSpan" ? "com.braintribe.model.time.TimeUnit"
+        : owner?.[1] === "DateOffset" ? "com.braintribe.model.time.DateOffsetUnit" : undefined;
+    }
+    const type = await reflected(signature);
+    if (type?.kind === "enum") return { from: position - (enumLiteral[2]?.length ?? 0),
+      options: list<ExplateEnumConstant>(type.enumConstants).map(item => ({ label: item.name, detail: signature, type: "property" as const })) };
+  }
   const path = code.match(/(?:^|[^\w.])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.([A-Za-z_]\w*)?$/);
-  const canonical = path && canonicalPath(path[1], bindingsAt(source, position, functions, external, dialect));
-  if (path && canonical) {
-    const reflected = async (signature: string | undefined) => signature
-      ? modelTypes.find(item => item.signature === signature)
-        ?? (resolveType ? await resolveType(signature).catch(() => undefined) : undefined)
-      : undefined;
+  const grouped = groupedTemporalReceiver(code);
+  const receiverPath = grouped?.path ?? path?.[1];
+  const canonical = receiverPath && canonicalPath(receiverPath, bindingsAt(source, position, functions, external, dialect));
+  if (receiverPath && canonical) {
     let signature = rootType;
     for (const part of canonical.split(".").slice(1)) {
       let type = await reflected(signature);
@@ -231,7 +260,7 @@ export async function completionAt(source: string, position: number, rootType: s
         type = await reflected(element(signature));
       signature = list<ExplateProperty>(type?.properties).find(item => item.name === part)?.typeSignature;
     }
-    if (path[1].split(".")[0] !== "input") signature = element(signature ?? "");
+    if (receiverPath.split(".")[0] !== "input") signature = element(signature ?? "");
     const type = await reflected(signature);
     const options: TemplateCompletion["options"] = [
       ...list<ExplateProperty>(type?.properties).map(item => ({ label: item.name, detail: item.typeSignature,
@@ -240,7 +269,7 @@ export async function completionAt(source: string, position: number, rootType: s
         label: `${item.name}()`, detail: item.resultType, type: "member" as const
       })) : [])
     ];
-    return options.length ? { from: position - (path[2]?.length ?? 0), options } : undefined;
+    return options.length ? { from: position - (grouped?.prefix.length ?? path?.[2]?.length ?? 0), options } : undefined;
   }
   const call = code.match(dialect === "modern" ? /(?:^|[=,(|;{}:?])\s*([\w+*/=<>-]*)$/ : /(?:^|\()\s*([\w+*/=<>-]*)$/);
   if (call) {

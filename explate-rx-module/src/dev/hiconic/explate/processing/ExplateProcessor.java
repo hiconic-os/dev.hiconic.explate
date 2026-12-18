@@ -12,6 +12,7 @@ import com.braintribe.gm.model.reason.Maybe;
 import com.braintribe.gm.model.reason.Reason;
 import com.braintribe.gm.model.reason.Reasons;
 import com.braintribe.gm.model.reason.UnsatisfiedMaybeTunneling;
+import com.braintribe.gm.model.reason.ReasonException;
 import com.braintribe.gm.model.reason.essential.InternalError;
 import com.braintribe.gm.model.reason.essential.InvalidArgument;
 import com.braintribe.gm.model.reason.essential.NotFound;
@@ -628,6 +629,8 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
             return true;
         } catch (UnsatisfiedMaybeTunneling e) {
             throw e;
+        } catch (ReasonException e) {
+            throw new UnsatisfiedMaybeTunneling(e.getReason().asMaybe());
         } catch (IllegalArgumentException e) {
             throw invalid("Invalid structural HTML template: " + e.getMessage());
         } catch (RuntimeException e) {
@@ -653,6 +656,8 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
             return result;
         } catch (UnsatisfiedMaybeTunneling e) {
             throw e;
+        } catch (ReasonException e) {
+            throw new UnsatisfiedMaybeTunneling(e.getReason().asMaybe());
         } catch (IllegalArgumentException e) {
             throw invalid("Invalid template value or format: " + e.getMessage());
         } catch (RuntimeException e) {
