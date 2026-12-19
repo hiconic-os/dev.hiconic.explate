@@ -104,12 +104,15 @@ function builtInCall(name: string, receiver: unknown, args: unknown[], context: 
     context.emit(args[0]);
     return null;
   }
-  if (name === "format" && receiver instanceof Date) {
+  const date = receiver instanceof Date ? receiver : (receiver as { value?: unknown } | null)?.value;
+  if ((name === "plus" || name === "minus") && date instanceof Date && (args[0] as TimeSpan | null)?.__plateTimeSpan)
+    return shiftedDate(receiver, args[0] as TimeSpan, name === "minus", context, range);
+  if (name === "format" && date instanceof Date) {
     const pattern = args[0];
-    if (pattern == null) return new Intl.DateTimeFormat(context.locale ?? "en", { timeZone: context.zone ?? "UTC", dateStyle: "medium" }).format(receiver);
+    if (pattern == null) return new Intl.DateTimeFormat(context.locale ?? "en", { timeZone: context.zone ?? "UTC", dateStyle: "medium" }).format(date);
     if (typeof pattern !== "string") return failure("TypeError", "Date format pattern must be a string", range);
     const fields = new Intl.DateTimeFormat("en-GB", { timeZone: context.zone ?? "UTC", year: "numeric", month: "2-digit", day: "2-digit",
-      hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).formatToParts(receiver);
+      hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).formatToParts(date);
     const part = (kind: string) => fields.find(item => item.type === kind)?.value ?? "";
     return pattern.replace(/yyyy|MM|dd|HH|mm|ss/g, token => ({ yyyy: part("year"), MM: part("month"), dd: part("day"),
       HH: part("hour"), mm: part("minute"), ss: part("second") } as Record<string, string>)[token]);
@@ -331,12 +334,23 @@ export function evaluateExpression(expression: Expression, context: PlateContext
   }
 }
 
-function renderValue(value: unknown): string {
+function renderValue(value: unknown, context: PlateContext): string {
   if (value == null) return "";
   if ((value as EnumValue).__plateEnum) return (value as EnumValue).constant;
   if (value instanceof Date) return value.toISOString();
-  if (typeof value === "object" && (value as { value?: unknown }).value instanceof Date)
-    return ((value as { value: Date }).value).toISOString();
+  if (typeof value === "object" && (value as { value?: unknown }).value instanceof Date) {
+    const temporal = value as { value: Date; __plateType?: string };
+    const kind = temporal.__plateType?.split(".").at(-1);
+    if (kind && /^(Local)?(Date|Time|DateTime)$/.test(kind)) {
+      const options: Intl.DateTimeFormatOptions = { timeZone: kind.startsWith("Local") ? "UTC" : context.zone ?? "UTC" };
+      if (kind.endsWith("DateTime")) { options.dateStyle = "medium"; options.timeStyle = "medium"; }
+      else if (kind.endsWith("Date")) options.dateStyle = "medium";
+      else options.timeStyle = "medium";
+      return new Intl.DateTimeFormat((context.locale ?? "en").replace("_", "-"), options).format(temporal.value);
+    }
+    return temporal.value.toISOString();
+  }
+  if (typeof value === "object") throw new Error("Browser evaluation has no output conversion for this modeled value; use server evaluation");
   return String(value);
 }
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;",
@@ -357,13 +371,13 @@ export class PlateEvaluationTask {
       if (segment.kind === "text") { this.output += segment.text; continue; }
       const scopedContext = { ...this.context, functions: this.functions, internalRootScript: segment.kind === "silent",
         outputMode: this.mode, append: (value: string) => { this.output += value; }, emit: (item: unknown) => {
-        const rendered = renderValue(item);
+        const rendered = renderValue(item, scopedContext);
         this.output += this.mode === "html" ? escapeHtml(rendered) : rendered;
       } };
       const value = evaluateExpression(segment.expression, scopedContext);
       if (value.reasons.length) { this.reasons.push(...value.reasons); continue; }
       if (segment.kind === "output") {
-        const rendered = renderValue(value.value);
+        const rendered = renderValue(value.value, scopedContext);
         this.output += this.mode === "html" ? escapeHtml(rendered) : rendered;
       }
     }

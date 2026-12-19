@@ -10,6 +10,7 @@ import type { TemplateForm } from "./syntaxGraph";
 import { HighlightedCode } from "./HighlightedCode";
 import { detectLanguage, languages, translate, type Language } from "./i18n";
 import { localizedFunctionDescription, localizedFunctionGuide } from "./functionLocalization";
+import { evaluateInBrowser } from "./browserEvaluation";
 
 type Crumb = { label: string; signature: string; path?: string; property?: ExplateProperty };
 type PlayExample = { id: string; title: string; source: string; dialect: "classic" | "modern" };
@@ -61,6 +62,7 @@ export function App() {
   const [accessIssue, setAccessIssue] = createSignal<"session" | "role" | null>(null);
   const [diagnostics, setDiagnostics] = createSignal<ExplateDiagnostic[]>([]);
   const [busy, setBusy] = createSignal(false);
+  const [evaluationEngine, setEvaluationEngine] = createSignal<"server" | "browser">("server");
   const [phase, setPhase] = createSignal("Connecting to demo…");
   const [sidebarWidth, setSidebarWidth] = createSignal(260);
   const [tryExpanded, setTryExpanded] = createSignal(false);
@@ -452,14 +454,19 @@ export function App() {
   }
 
   async function evaluate() {
-    if (!api() || !selected()) return;
+    if (!selected() || (evaluationEngine() === "server" && !api())) return;
     if (validationTimer) clearTimeout(validationTimer);
     const useCaseId = selected()!.useCaseId;
     const template = source();
-    setBusy(true); setError(""); setDiagnostics([]);
-    try { const result = (await timeout(api()!.html(useCaseId, template, syntaxDialect()), 20000, t("timeout"))).generatedHtml;
-      if (selected()?.useCaseId === useCaseId) setHtml(result); }
-    catch (caught) { if (selected()?.useCaseId === useCaseId) fail(caught); }
+    const engine = evaluationEngine();
+    setBusy(true); setError(""); setDiagnostics([]); setHtml("");
+    try { const result = engine === "browser" ? (() => {
+        const local = evaluateInBrowser(template, selected()!, editorTypes(), false, syntaxDialect());
+        if (local.reason) throw new ExplateRequestError(local.reason, local.diagnostics);
+        return local.html ?? "";
+      })() : (await timeout(api()!.html(useCaseId, template, syntaxDialect()), 20000, t("timeout"))).generatedHtml;
+      if (selected()?.useCaseId === useCaseId && source() === template && evaluationEngine() === engine) setHtml(result); }
+    catch (caught) { if (selected()?.useCaseId === useCaseId && source() === template && evaluationEngine() === engine) fail(caught); }
     finally { if (selected()?.useCaseId === useCaseId) setBusy(false); }
   }
 
@@ -468,14 +475,18 @@ export function App() {
     if (validationTimer) clearTimeout(validationTimer);
     const useCaseId = selected()?.useCaseId;
     const dialect = syntaxDialect();
-    if (!useCaseId || !api()) return;
+    const engine = evaluationEngine();
+    if (!useCaseId || (engine === "server" && !api())) return;
     validationTimer = window.setTimeout(async () => {
-      if (selected()?.useCaseId !== useCaseId || source() !== value || syntaxDialect() !== dialect) return;
+      if (selected()?.useCaseId !== useCaseId || source() !== value || syntaxDialect() !== dialect || evaluationEngine() !== engine) return;
       try {
-        await api()!.validate(useCaseId, value, dialect);
-        if (selected()?.useCaseId === useCaseId && source() === value) setDiagnostics([]);
+        if (engine === "browser") {
+          const local = evaluateInBrowser(value, selected()!, editorTypes(), true, dialect);
+          if (local.reason) throw new ExplateRequestError(local.reason, local.diagnostics);
+        } else await api()!.validate(useCaseId, value, dialect);
+        if (selected()?.useCaseId === useCaseId && source() === value && evaluationEngine() === engine) setDiagnostics([]);
       } catch (caught) {
-        if (selected()?.useCaseId === useCaseId && source() === value)
+        if (selected()?.useCaseId === useCaseId && source() === value && evaluationEngine() === engine)
           setDiagnostics(caught instanceof ExplateRequestError ? caught.diagnostics : []);
       }
     }, 750);
@@ -651,8 +662,15 @@ export function App() {
           openFunctions={() => openCatalog("functions")} openInstructions={() => openCatalog("instructions")}/></Show>
         <Show when={current()?.kind === "document"}><div class="detail document-preview"><div class="eyebrow">{t("wordPreview")}</div><h2>{t("wordPreview")}</h2><p>{t("wordHelp")}</p><div class="document-controls"><label class="subtle icon-button upload-label"><Upload size={16}/>{docxName() || t("chooseDocx")}<input type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={event => void selectDocument(event.currentTarget.files?.[0])}/></label><button class="primary icon-button" disabled={!docxBase64() || busy()} onClick={() => void evaluateDocument()}><Play size={16}/>{busy() ? t("evaluating") : t("evaluate")}</button><Show when={pdfUrl()}><a class="subtle icon-button download-link" href={pdfUrl()} download={docxName().replace(/\.docx$/i, ".pdf")}><Download size={16}/>{t("downloadPdf")}</a></Show></div><Show when={pdfUrl()} fallback={<div class="document-empty"><FileText size={32}/><span>{t("wordEmpty")}</span></div>}><iframe class="pdf-preview" title={t("wordPreview")} src={pdfUrl()}/></Show></div></Show>
         <Show when={current()?.kind === "play"}><div class="play">
-          <div class="pane-head"><div><div class="eyebrow">{t("playground")}</div><h2>{current()?.title ?? t("try")}</h2></div><div class="pane-actions"><select aria-label={t("examples")} title={t("examples")} value={current()?.signature ?? "default"} onChange={event => { const mode = current()?.mode ?? "source"; const example = playExamples(mode).find(item => item.id === event.currentTarget.value); if (example) open({ kind: "play", mode, title: example.title, signature: example.id, example }); }}><For each={playExamples(current()?.mode ?? "source")}>{example => <option value={example.id}>{example.title}</option>}</For></select><button class="subtle icon-button" title={t("reset")} onClick={() => { editSource(current()?.example?.source ?? playExamples(current()?.mode ?? "source")[0]?.source ?? ""); setHtml(""); }}><RotateCcw size={16}/>{t("reset")}</button><button class="primary icon-button" disabled={busy()} onClick={() => void evaluate()}><Play size={16} fill="currentColor"/>{busy() ? t("evaluating") : t("evaluate")}</button></div></div>
-          <div class="play-grid" style={`grid-template-columns:${sourcePercent()}% 10px minmax(0, 1fr)`}><section class="pane"><div class="editor-pane-head"><h3><FileCode2 size={15}/>{t("source")}</h3></div><Show when={current()?.mode === "visual"} fallback={<SourceEditor value={source()} onChange={editSource} dialect={syntaxDialect()} theme={theme()} error={error()} diagnostics={diagnostics()} rootType={selected()?.inputType} modelTypes={editorTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction} onTypeJump={jumpToType}/>}><WysiwygEditor value={source()} onChange={editSource} dialect={syntaxDialect()} theme={theme()} rootType={selected()?.inputType} modelTypes={editorTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction} onTypeJump={jumpToType} label={t}/></Show></section>
+          <div class="pane-head"><div><div class="eyebrow">{t("playground")}</div><h2>{current()?.title ?? t("try")}</h2></div><div class="pane-actions">
+            <select aria-label={t("examples")} title={t("examples")} value={current()?.signature ?? "default"} onChange={event => { const mode = current()?.mode ?? "source"; const example = playExamples(mode).find(item => item.id === event.currentTarget.value); if (example) open({ kind: "play", mode, title: example.title, signature: example.id, example }); }}><For each={playExamples(current()?.mode ?? "source")}>{example => <option value={example.id}>{example.title}</option>}</For></select>
+            <button class="subtle icon-button" title={t("reset")} onClick={() => { editSource(current()?.example?.source ?? playExamples(current()?.mode ?? "source")[0]?.source ?? ""); setHtml(""); }}><RotateCcw size={16}/>{t("reset")}</button>
+            <select class="evaluation-engine" aria-label={t("evaluationEngine")} title={evaluationEngine() === "browser" ? t("evaluationBrowserHint") : t("evaluationEngine")} value={evaluationEngine()} onChange={event => { setEvaluationEngine(event.currentTarget.value as "server" | "browser"); editSource(source()); }}>
+              <option value="server">{t("evaluationServer")}</option><option value="browser">{t("evaluationBrowser")}</option>
+            </select>
+            <button class="primary icon-button" disabled={busy()} onClick={() => void evaluate()}><Play size={16} fill="currentColor"/>{busy() ? t("evaluating") : t("evaluate")}</button>
+          </div></div>
+          <div class="play-grid" style={`grid-template-columns:${sourcePercent()}% 10px minmax(0, 1fr)`}><section class="pane"><div class="editor-pane-head"><h3><FileCode2 size={15}/>{t("source")}</h3></div><Show when={current()?.mode === "visual"} fallback={<SourceEditor value={source()} onChange={editSource} dialect={syntaxDialect()} theme={theme()} error={error()} diagnostics={diagnostics()} rootType={selected()?.inputType} modelTypes={editorTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction} onTypeJump={jumpToType}/>}><WysiwygEditor value={source()} onChange={editSource} dialect={syntaxDialect()} theme={theme()} diagnostics={diagnostics()} rootType={selected()?.inputType} modelTypes={editorTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction} onTypeJump={jumpToType} label={t}/></Show></section>
             <div class="splitter play-splitter" role="separator" aria-label="Resize template and preview" aria-orientation="vertical" onPointerDown={resizePlay}/>
             <section class="pane result"><h3><Sparkles size={15}/>{t("result")}</h3><iframe ref={element => previewFrame = element} onLoad={updatePreview} title={t("result")} sandbox="allow-same-origin" srcdoc={'<!doctype html><html><head><meta charset="utf-8"><style>html{font:15px/1.6 system-ui,sans-serif;background:#172332;color:#e9edf4}html[data-theme=light]{color-scheme:light;background:#f8f6f0;color:#273545}body{margin:24px}a{color:#8bd4df}html[data-theme=light] a{color:#116b79}table{border-collapse:collapse}td,th{border:1px solid currentColor;padding:.4em}</style></head><body></body></html>'}/></section></div>
           <details class="html-source"><summary><Code2 size={15}/>{t("generated")}</summary><pre>{html()}</pre></details>

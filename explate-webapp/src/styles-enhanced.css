@@ -81,6 +81,7 @@ header nav button svg { color: #69cedc; }
 .case-meta span { margin-top: 7px; color: #8fa5b8; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; }
 .case-meta code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #b2d8de; font-size: 12px; }
 .pane-actions { display: flex; align-items: center; gap: 8px; }
+.pane-actions .evaluation-engine { min-width: 98px; height: 36px; padding: 6px 26px 6px 10px; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 7px; font: inherit; font-size: 13px; }
 .workspace { min-width: 0; min-height: 0; overflow: hidden; }
 aside {
   min-width: 190px;

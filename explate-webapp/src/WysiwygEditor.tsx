@@ -12,6 +12,7 @@ const imagePlaceholder = "data:image/svg+xml," + encodeURIComponent('<svg xmlns=
 
 export function WysiwygEditor(props: {
   value: string; onChange: (value: string) => void; theme: "dark" | "light";
+  diagnostics?: { from: number; to: number; message: string }[];
   dialect?: "classic" | "modern";
   rootType?: string; modelTypes: ExplateType[]; functions: ExplateFunction[];
   resolveType?: (signature: string) => Promise<ExplateType>;
@@ -642,5 +643,6 @@ export function WysiwygEditor(props: {
       <div class="wysiwyg-completion-help">{props.label("wysiwygCompletionKeys")}</div>
     </div>}
     {message() && <div class="wysiwyg-message">{message()}</div>}
+    {props.diagnostics?.length ? <div class="wysiwyg-message" role="status">{props.diagnostics[0].message}</div> : null}
   </div>;
 }

@@ -80,6 +80,25 @@ export function detectLanguage(): Language {
 }
 export function translate(language: Language, key: string): string {
   if (key === "wysiwygCompletionKeys") return completionHelp[language];
+  if (key === "evaluationBrowserHint") return {
+    de: "Lokale Auswertung. Server-Experten und strukturelle Template-Anweisungen benötigen weiterhin den Server.",
+    en: "Local evaluation. Server experts and structural template instructions still require the server.",
+    pt: "Avaliação local. Especialistas do servidor e instruções estruturais ainda exigem o servidor.",
+    ru: "Локальная обработка. Серверные функции и структурные инструкции требуют сервера.",
+    it: "Valutazione locale. Le funzioni server e le istruzioni strutturali richiedono il server.",
+    fr: "Évaluation locale. Les fonctions serveur et les instructions structurelles nécessitent le serveur.",
+    sk: "Lokálne vyhodnotenie. Serverové funkcie a štrukturálne inštrukcie vyžadujú server.",
+    es: "Evaluación local. Las funciones del servidor y las instrucciones estructurales requieren el servidor."
+  }[language];
+  if (key === "evaluationEngine" || key === "evaluationServer" || key === "evaluationBrowser") {
+    const labels: Record<Language, [string, string, string]> = {
+      de: ["Auswertung", "Server", "Browser"], en: ["Evaluation", "Server", "Browser"],
+      pt: ["Avaliação", "Servidor", "Navegador"], ru: ["Вычисление", "Сервер", "Браузер"],
+      it: ["Valutazione", "Server", "Browser"], fr: ["Évaluation", "Serveur", "Navigateur"],
+      sk: ["Vyhodnotenie", "Server", "Prehliadač"], es: ["Evaluación", "Servidor", "Navegador"]
+    };
+    return labels[language][["evaluationEngine", "evaluationServer", "evaluationBrowser"].indexOf(key)];
+  }
   return navigationMessages[language][key] ?? accessMessages[language][key] ?? declarationMessages[language][key] ?? templateFormMessages[language]?.[key] ?? catalogMessages[language][key] ?? modernMessages[language]?.[key] ?? categoryMessages[language]?.[key] ?? wysiwygMessages[language]?.[key] ?? extendedGuide[language]?.[key] ?? guideDetails[language][key] ?? documentMessages[language][key] ?? additions[language][key] ?? messages[language][key] ?? navigationMessages.en[key] ?? accessMessages.en[key] ?? declarationMessages.en[key] ?? templateFormMessages.en?.[key] ?? catalogMessages.en[key] ?? modernMessages.en?.[key] ?? categoryMessages.en[key] ?? wysiwygMessages.en[key] ?? extendedGuide.en?.[key] ?? documentMessages.en[key] ?? additions.en[key] ?? messages.en[key] ?? key;
 }
 

@@ -11,8 +11,8 @@ function isEscaped(source: string, index: number): boolean {
   return backslashes % 2 !== 0;
 }
 
-// Match StringTemplateSource's marker boundaries. This only locates editor tokens;
-// the server remains responsible for parsing and validating the template.
+// Match StringTemplateSource's marker boundaries for editor navigation, including
+// incomplete expressions while typing. The selected evaluator validates complete code.
 function markerEnd(source: string, from: number, closing: ")" | "}"): number {
   let quote = "";
   let braces = 0, brackets = 0, parentheses = 0;

@@ -6,7 +6,7 @@
   "scripts": {
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
-    "test": "node test/templateSyntax.test.mjs"
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "6.20.4",
@@ -16,6 +16,7 @@
     "@codemirror/lint": "6.9.8",
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.3",
+    "@dev.hiconic/platescript": "file:../platescript-js",
     "@dev.hiconic/explate_explate-api-model": "file:../explate-api-model/dist/npm",
     "@dev.hiconic/gm_essential-reason-model": "2.0.37",
     "@dev.hiconic/gm_gm-core-api": "2.0.x",
