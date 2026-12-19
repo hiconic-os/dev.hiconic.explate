@@ -37,6 +37,17 @@ test("model reflection drives property and qualified enum validation", () => {
   assert.match(validateExpression(parseExpression("demo.Unit::days").value, "demo.Order", model)[0].text, /Unknown constant/);
 });
 
+test("model validation visits nested control flow and declared function bodies", () => {
+  const definition = parseExpression('function inspect(value: demo.Order): string { '
+    + 'if (true) { let found = value.missing; }; value.name; }');
+  assert.deepEqual(definition.reasons, []);
+  assert.match(validateExpression(definition.value, "demo.Order", model)[0].text, /Unknown property 'missing'/);
+  const loop = parseExpression('function inspect(values: list<demo.Order>): string { '
+    + 'for (const value of values) { value.missing; }; "done"; }');
+  assert.deepEqual(loop.reasons, []);
+  assert.match(validateExpression(loop.value, "demo.Order", model)[0].text, /Unknown property 'missing'/);
+});
+
 test("the live hiconic.js collection wrapper exposes reflected properties", () => {
   const signature = Resource.getTypeSignature();
   const actual = new HiconicTypeCatalog({ findType: name => name === signature ? Resource : undefined });
@@ -90,6 +101,35 @@ test("source declarations persist across template segments and bind members and 
   assert.equal(evaluateTemplate('${{ function local(value: string): string { value; }; local("yes"); }}', {}).value, "yes");
   assert.match(evaluateTemplate('${{ function local(value: string): string { value; }; local("yes"); }}'
     + '${local("no")}', {}).reasons[0].text, /Unknown PlateScript function/);
+});
+
+test("declared function bodies share Java control flow and lexical assignment semantics", () => {
+  const evaluate = (definition, input = null) => evaluateTemplate(`%{ ${definition} }${"${run(input)}"}`, { input });
+  assert.equal(evaluate('function run(value: integer): integer { let sum = value; sum = sum + 2; sum; }', 3).value, "5");
+  assert.equal(evaluate('function run(value: integer): string { let result = ""; '
+    + 'if (value > 0) { result = "positive"; } else { result = "other"; }; result; }', 3).value, "positive");
+  assert.equal(evaluate('function run(values: list<integer>): integer { let sum = 0; '
+    + 'for (const value of values) { sum = sum + value; }; sum; }', [1, 2, 3]).value, "6");
+  assert.equal(evaluateTemplate('%{ function total(): integer { let sum = 0; '
+    + 'for (const value of input) { sum = sum + value; }; sum; } }${total()}', { input: [1, 2, 3] }).value, "6");
+  assert.equal(evaluate('function run(limit: integer): integer { let n = 0; '
+    + 'while (n < limit) { n = n + 1; }; n; }', 4).value, "4");
+  assert.equal(evaluate('function run(limit: integer): integer { let n = 0; '
+    + 'repeat (limit) { n = n + 1; }; n; }', 3).value, "3");
+  assert.equal(evaluate('function run(value: integer): string { let result = ""; '
+    + 'switch (value) { case 1: result = "one"; case 2: result = "two"; default: result = "other"; }; result; }', 2).value, "two");
+});
+
+test("control flow respects const, block lifetime and nearest-loop signals", () => {
+  const evaluate = code => evaluateTemplate(`%{ function run(): integer { ${code} } }${"${run()}"}`, { input: null });
+  assert.match(evaluate('const n = 1; n = 2; n;').reasons[0].text, /constant/);
+  assert.match(evaluate('if (true) { let hidden = 1; }; hidden;').reasons[0].text, /Unknown name/);
+  assert.match(evaluate('break(); 1;').reasons[0].text, /requires a loop/);
+  assert.match(evaluate('for (const item of [1]) { item = 2; }; 1;').reasons[0].text, /constant/);
+  assert.equal(evaluate('let n = 0; for (let item of [1]) { item = 2; n = item; }; n;').value, "2");
+  assert.equal(evaluate('let n = 0; repeat (5) { n = n + 1; if (n == 3) { break(); }; }; n;').value, "3");
+  assert.equal(evaluate('let n = 0; let kept = 0; repeat (5) { n = n + 1; '
+    + 'if (n < 3) { continue(); }; kept = kept + 1; }; kept;').value, "3");
 });
 
 test("one PlateScript body serves member calls and operator spelling", () => {

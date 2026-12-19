@@ -35,10 +35,10 @@ ${"Ada".decorate("!")}
 ${2 + 3}
 ```
 
-The TypeScript evaluator currently accepts expression bodies and sequential declarations. Java also supports control flow and lexical declarations inside bodies. The TypeScript port does not yet support those body forms or structural template instructions.
+PlateScript bodies in TypeScript support `let`, `const`, assignment, lexical blocks, `if`, `for`, `while`, `repeat`, `switch`, `break`, and `continue`. Like Java, a block returns its final expression; control statements themselves return no value. Structural template instructions using `%(...)` remain outside this parser's scope.
 
 A registry may pass `content: parseExpression(source).value` instead of `source`. The evaluator then uses that expression model directly. For an instruction, `content` may also be a parsed `PlateTemplate`; its text and output expressions are written to the caller's sink. This is the lower-level execution path that source parsing feeds. Value functions and members require expression content.
 
 `evaluateTemplate(..., "html")` escapes expression output. `evaluateHtmlDom` instead evaluates text nodes and attributes on a cloned DOM tree. The included demo evaluates an actual hiconic.js `Resource` model instance and builds to static files with `npm run demo:build`.
 
-Current scope is an expression and interpolation core. Template instructions and structural HTML/WYSIWYG loops are still to be ported before it can replace the Java evaluator. The demo intentionally exposes only the supported subset.
+Current scope is PlateScript expressions, control flow, and interpolation. Structural template instructions and structural HTML/WYSIWYG loops are still to be ported before it can replace the Java evaluator. The demo intentionally exposes only the supported subset.

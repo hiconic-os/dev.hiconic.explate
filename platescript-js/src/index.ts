@@ -7,6 +7,8 @@ export type PlateType = { signature: string; kind: "entity" | "enum" | "scalar" 
 export interface PlateTypeCatalog { resolve(signature: string): PlateType | undefined }
 export type PlateFunction = { name: string; parameters: readonly string[]; parameterTypes?: readonly string[];
   resultType?: string; receiverType?: string;
+  /** Script declarations keep the surrounding template input as `input`. */
+  scriptDeclared?: boolean;
   /** Optional operator spelling for a member implementation; parsed with normal precedence. */
   operator?: string;
   /** An already parsed body. It takes precedence over source and needs no parser at call time. */
@@ -33,6 +35,15 @@ export type PlateContext = { input: unknown; inputType?: string; types?: PlateTy
 export type Expression =
   | { kind: "block"; expressions: Expression[]; range: SourceRange }
   | { kind: "declare"; definition: PlateFunction; range: SourceRange }
+  | { kind: "bind"; name: string; typeName?: string; mutable: boolean; value: Expression; range: SourceRange }
+  | { kind: "assign"; target: Expression; value: Expression; range: SourceRange }
+  | { kind: "ifStatement"; test: Expression; yes: Expression; no?: Expression; range: SourceRange }
+  | { kind: "forEach"; name: string; mutable: boolean; source: Expression; body: Expression; range: SourceRange }
+  | { kind: "while"; test: Expression; body: Expression; range: SourceRange }
+  | { kind: "repeat"; count: Expression; body: Expression; range: SourceRange }
+  | { kind: "switch"; selector: Expression; choices: { value?: Expression; body: Expression }[]; range: SourceRange }
+  | { kind: "break" | "continue"; range: SourceRange }
+  | { kind: "array"; elements: Expression[]; range: SourceRange }
   | { kind: "literal"; value: unknown; range: SourceRange }
   | { kind: "name"; name: string; range: SourceRange }
   | { kind: "enum"; typeName?: string; constant: string; range: SourceRange }
@@ -156,6 +167,10 @@ class ExpressionParser {
   }
   private prefix(): Expression {
     const token = this.take();
+    if (token.text === "[") {
+      const elements = this.arguments("]");
+      return { kind: "array", elements, range: { from: token.range.from, to: this.tokens[this.at - 1].range.to } };
+    }
     if (token.text === "(" ) { const value = this.expression(); this.expect(")"); return value; }
     if (["!", "+", "-"].includes(token.text)) {
       const operand = this.expression(7); return { kind: "unary", operator: token.text, operand, range: { from: token.range.from, to: operand.range.to } };
@@ -229,13 +244,94 @@ function parseDeclarationOrBlock(source: string, offset: number): PlateResult<Ex
       parameters: names[0] === "this" ? names.slice(1) : names,
       parameterTypes: declared.slice(names[0] === "this" ? 1 : 0).map(match => match![2].trim()), resultType,
       receiverType: names[0] === "this" ? declared[0]![2].trim() : undefined,
-      operator: operator ? declaredName : undefined, content: body.value! };
+      operator: operator ? declaredName : undefined, content: body.value!, scriptDeclared: true };
     return ok({ kind: "declare", definition, range });
+  }
+  if (trimmed === "break()" || trimmed === "continue()")
+    return ok({ kind: trimmed.slice(0, -2) as "break" | "continue", range });
+  const binding = /^(let|const)\s+([A-Za-z_]\w*)(?:\s*:\s*([\w.<>,\s]+?))?\s*=\s*([\s\S]+)$/.exec(trimmed);
+  if (binding) {
+    const valueFrom = trimmed.indexOf(binding[4], binding[0].indexOf("="));
+    const value = parseExpression(binding[4], from + valueFrom);
+    return value.reasons.length ? value : ok({ kind: "bind", name: binding[2], typeName: binding[3]?.trim(),
+      mutable: binding[1] === "let", value: value.value!, range });
+  }
+  for (const keyword of ["if", "for", "while", "repeat", "switch"] as const) {
+    if (!trimmed.startsWith(keyword) || /[\w]/.test(trimmed[keyword.length] ?? "")) continue;
+    let open = keyword.length;
+    while (/\s/.test(trimmed[open] ?? "")) open++;
+    if (trimmed[open] !== "(") continue;
+    const close = balancedEnd(trimmed, open, "(", ")");
+    if (close < 0) return fail("ParseError", `Unclosed ${keyword} condition`, range);
+    const head = trimmed.slice(open + 1, close).trim();
+    const tailStart = close + 1 + trimmed.slice(close + 1).search(/\S|$/);
+    const tail = trimmed.slice(tailStart);
+    if (!tail.startsWith("{")) continue; // An ordinary function call.
+    const bodyEnd = balancedEnd(tail, 0, "{", "}");
+    if (bodyEnd < 0) return fail("ParseError", `Unclosed ${keyword} body`, range);
+    const body = keyword === "switch" ? undefined : parseBlock(tail.slice(1, bodyEnd), from + tailStart + 1,
+      { from: from + tailStart, to: from + tailStart + bodyEnd + 1 }, true);
+    if (body?.reasons.length) return body;
+    const condition = parseExpression(head, from + open + 1 + trimmed.slice(open + 1, close).indexOf(head));
+    if (condition.reasons.length && keyword !== "for") return condition;
+    const rest = tail.slice(bodyEnd + 1).trim();
+    if (keyword === "if") {
+      if (rest && !rest.startsWith("else")) return fail("ParseError", "Expected else after if body", range);
+      let no: Expression | undefined;
+      if (rest) {
+        const elseCode = rest.slice(4).trim();
+        const parsed = parseExpression(elseCode, from + trimmed.lastIndexOf(elseCode));
+        if (parsed.reasons.length) return parsed;
+        no = parsed.value!;
+      }
+      return ok({ kind: "ifStatement", test: condition.value!, yes: body!.value!, no, range });
+    }
+    if (rest) return fail("ParseError", `Unexpected text after ${keyword} body`, range);
+    if (keyword === "for") {
+      const iteration = /^(?:(let|const)\s+)?([A-Za-z_]\w*)\s+of\s+([\s\S]+)$/.exec(head);
+      if (!iteration) return fail("ParseError", "Expected for (name of collection)", range);
+      const sourceCode = iteration[3].trim();
+      const source = parseExpression(sourceCode, from + trimmed.indexOf(sourceCode, open));
+      if (source.reasons.length) return source;
+      return ok({ kind: "forEach", name: iteration[2], mutable: iteration[1] === "let", source: source.value!, body: body!.value!, range });
+    }
+    if (keyword === "while") return ok({ kind: "while", test: condition.value!, body: body!.value!, range });
+    if (keyword === "repeat") return ok({ kind: "repeat", count: condition.value!, body: body!.value!, range });
+    const choices: { value?: Expression; body: Expression }[] = [];
+    const switchBody = tail.slice(1, bodyEnd);
+    for (const clause of splitTopLevel(switchBody, ";")) {
+      const text = clause.trim();
+      if (!text) continue;
+      const colon = topLevelColon(text);
+      if (colon < 0) return fail("ParseError", "Switch clause needs ':'", range);
+      const label = text.slice(0, colon).trim();
+      const action = text.slice(colon + 1).trim();
+      if (!action) return fail("ParseError", "Switch clause needs a body", range);
+      const actionResult = parseExpression(action, from + trimmed.indexOf(action, tailStart));
+      if (actionResult.reasons.length) return actionResult;
+      if (label === "default") choices.push({ body: actionResult.value! });
+      else if (label.startsWith("case ")) {
+        const valueCode = label.slice(5).trim();
+        const value = parseExpression(valueCode, from + trimmed.indexOf(valueCode, tailStart));
+        if (value.reasons.length) return value;
+        choices.push({ value: value.value!, body: actionResult.value! });
+      } else return fail("ParseError", `Invalid switch clause '${label}'`, range);
+    }
+    return ok({ kind: "switch", selector: condition.value!, choices, range });
+  }
+  const assignment = topLevelEquals(trimmed);
+  if (assignment > 0) {
+    const left = parseExpression(trimmed.slice(0, assignment), from);
+    if (left.reasons.length) return left;
+    if (!["name", "property", "index"].includes(left.value!.kind))
+      return fail("ParseError", "Assignment needs a variable, property or index target", range);
+    const right = parseExpression(trimmed.slice(assignment + 1), from + assignment + 1);
+    return right.reasons.length ? right : ok({ kind: "assign", target: left.value!, value: right.value!, range });
   }
   return undefined;
 }
 
-function parseBlock(body: string, offset: number, range: SourceRange): PlateResult<Expression> {
+function parseBlock(body: string, offset: number, range: SourceRange, allowEmpty = false): PlateResult<Expression> {
   const expressions: Expression[] = [];
   let cursor = 0;
   for (const statement of splitTopLevel(body, ";")) {
@@ -247,8 +343,34 @@ function parseBlock(body: string, offset: number, range: SourceRange): PlateResu
     if (parsed.reasons.length) return parsed;
     expressions.push(parsed.value!);
   }
-  return expressions.length ? ok({ kind: "block", expressions, range })
+  return expressions.length || allowEmpty ? ok({ kind: "block", expressions, range })
     : fail("ParseError", "Empty function body", range);
+}
+
+function topLevelEquals(source: string): number {
+  let depth = 0; let quote = "";
+  for (let i = 0; i < source.length; i++) {
+    const char = source[i];
+    if (quote) { if (char === quote && source[i - 1] !== "\\") quote = ""; continue; }
+    if (char === "'" || char === '"') { quote = char; continue; }
+    if (char === "(" || char === "[" || char === "{") depth++;
+    else if (")]}".includes(char)) depth--;
+    else if (char === "=" && depth === 0 && !"=!<>".includes(source[i - 1] ?? "") && source[i + 1] !== "=") return i;
+  }
+  return -1;
+}
+
+function topLevelColon(source: string): number {
+  let depth = 0; let quote = "";
+  for (let i = 0; i < source.length; i++) {
+    const char = source[i];
+    if (quote) { if (char === quote && source[i - 1] !== "\\") quote = ""; continue; }
+    if (char === "'" || char === '"') { quote = char; continue; }
+    if (char === "(" || char === "[" || char === "{") depth++;
+    else if (")]}".includes(char)) depth--;
+    else if (char === ":" && depth === 0) return i;
+  }
+  return -1;
 }
 
 function splitTopLevel(source: string, separator: string, generic = false): string[] {

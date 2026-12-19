@@ -51,6 +51,16 @@ const examples = [
   <h2>\${input.name.marked(" ✓")}</h2>
   <p>\${display(input.creator)}</p>
 </article>` },
+  { name: "Control flow in a function", source: `<article>
+  %{ function summary(name: string): string {
+    let result = "";
+    repeat (3) { result = result + "•"; };
+    if (name == "journey-plan.pdf") { result = result + " ready"; };
+    result;
+  } }
+  <h2>\${input.name}</h2>
+  <p>Status: \${summary(input.name)}</p>
+</article>` },
   { name: "Try an error", source: `<article>\n  <h2>Find the problem</h2>\n  <p>\${input.unknownProperty}</p>\n</article>` }
 ];
 for (const [index, example] of examples.entries()) {

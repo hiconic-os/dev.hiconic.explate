@@ -4,10 +4,12 @@ import { parseExpression, parseTemplate, type Expression, type PlateContext, typ
 type EnumValue = { __plateEnum: true; typeName?: string; constant: string };
 type TimeSpan = { __plateTimeSpan: true; value: number; unit: string };
 class PlateFailure extends Error { constructor(readonly reason: PlateReason) { super(reason.text); } }
+class LoopSignal { constructor(readonly kind: "break" | "continue", readonly range: SourceRange) {} }
 const failure = (type: PlateReason["type"], text: string, range: SourceRange): never => {
   throw new PlateFailure({ type, text, range });
 };
 const list = (value: readonly PlateFunction[] | undefined) => value ?? [];
+const bindingTypes = new WeakMap<object, Map<string, string | undefined>>();
 const sourceCache = new WeakMap<PlateFunction, { source: string; parsed: PlateResult<Expression> }>();
 const bodyOf = (definition: PlateFunction): PlateResult<Expression> => {
   const cached = sourceCache.get(definition);
@@ -34,6 +36,18 @@ const receiverType = (value: unknown): string | undefined => {
 
 const matchesType = (expected: string | undefined, value: unknown): boolean => {
   if (!expected || expected === "object") return true;
+  if (expected.startsWith("list<") && expected.endsWith(">")) {
+    if (value == null || typeof value === "string" || value instanceof Set || value instanceof Map
+      || typeof (value as Iterable<unknown>)[Symbol.iterator] !== "function") return false;
+    for (const element of value as Iterable<unknown>) if (!matchesType(expected.slice(5, -1), element)) return false;
+    return true;
+  }
+  if (expected.startsWith("set<") && expected.endsWith(">")) {
+    if (value == null || typeof value === "string" || typeof (value as Iterable<unknown>)[Symbol.iterator] !== "function") return false;
+    for (const element of value as Iterable<unknown>) if (!matchesType(expected.slice(4, -1), element)) return false;
+    return true;
+  }
+  if (expected.startsWith("map<") && expected.endsWith(">")) return value instanceof Map || typeof value === "object" && value != null;
   const actual = receiverType(value);
   if (actual === expected) return true;
   if (actual === "number") return expected === "integer" ? Number.isInteger(value) :
@@ -54,7 +68,7 @@ function runFunction(definition: PlateFunction, receiver: unknown, args: unknown
   const values = Object.fromEntries(definition.parameters.map((name, index) => [name, args[index]]));
   const invocation = { receiver, ...values };
   // The body may use the primitive spelling of its own operator without recursing.
-  const bodyContext: PlateContext = { ...context, input: invocation, internalDepth: depth + 1,
+  const bodyContext: PlateContext = { ...context, input: definition.scriptDeclared ? context.input : invocation, internalDepth: depth + 1,
     functions: definition.operator ? list(context.functions).filter(item => item !== definition) : context.functions };
   if (definition.content && "segments" in definition.content) {
     if (definition.kind !== "instruction")
@@ -69,7 +83,13 @@ function runFunction(definition: PlateFunction, receiver: unknown, args: unknown
     const parsed: PlateResult<Expression> = definition.content
       ? { value: definition.content as Expression, reasons: [] } : bodyOf(definition);
     if (parsed.reasons.length) return failure("ParseError", parsed.reasons[0].text, range);
-    const result = evalNode(parsed.value!, bodyContext, { ...locals, ...values, self: receiver, this: receiver, input: invocation }, depth + 1);
+    const functionLocals = Object.create(locals) as Record<string, unknown>;
+    for (const [name, value] of Object.entries(values)) Object.defineProperty(functionLocals, name,
+      { value, writable: false, enumerable: true, configurable: false });
+    Object.defineProperty(functionLocals, "this", { value: receiver, writable: false, enumerable: true });
+    Object.defineProperty(functionLocals, "self", { value: receiver, writable: false, enumerable: true });
+    Object.defineProperty(functionLocals, "input", { value: bodyContext.input, writable: false, enumerable: true });
+    const result = evalNode(parsed.value!, bodyContext, functionLocals, depth + 1);
     if (result != null && !matchesType(definition.resultType, result))
       return failure("TypeError", `${definition.name} must return ${definition.resultType}`, range);
     return result;
@@ -123,12 +143,97 @@ function evalNode(node: Expression, context: PlateContext, locals: Record<string
   switch (node.kind) {
     case "block": {
       let value: unknown = null;
-      const scoped = { ...locals };
+      const scoped = Object.create(locals) as Record<string, unknown>;
       const bodyContext = { ...context, functions: context.internalRootScript ? context.functions : [...list(context.functions)],
         internalRootScript: false };
       for (const expression of node.expressions) value = evalNode(expression, bodyContext, scoped, depth);
       return value;
     }
+    case "bind": {
+      if (node.name === "input" || node.name in locals) return failure("TypeError", `Variable '${node.name}' is already visible`, node.range);
+      const value = evalNode(node.value, context, locals, depth);
+      if (value != null && !matchesType(node.typeName, value))
+        return failure("TypeError", `${node.name} expects ${node.typeName}`, node.range);
+      Object.defineProperty(locals, node.name, { value, writable: node.mutable, enumerable: true, configurable: false });
+      if (node.typeName) bindingTypes.set(locals, new Map([...(bindingTypes.get(locals) ?? []), [node.name, node.typeName]]));
+      return value;
+    }
+    case "assign": {
+      const value = evalNode(node.value, context, locals, depth);
+      if (node.target.kind === "name") {
+        let owner: object | null = locals;
+        while (owner && !Object.hasOwn(owner, node.target.name)) owner = Object.getPrototypeOf(owner);
+        if (!owner) return failure("TypeError", `Unknown variable '${node.target.name}'`, node.range);
+        const property = Object.getOwnPropertyDescriptor(owner, node.target.name);
+        if (!property?.writable) return failure("TypeError", `Cannot assign to constant '${node.target.name}'`, node.range);
+        const expected = bindingTypes.get(owner)?.get(node.target.name);
+        if (value != null && !matchesType(expected, value)) return failure("TypeError", `${node.target.name} expects ${expected}`, node.range);
+        (owner as Record<string, unknown>)[node.target.name] = value;
+        return value;
+      }
+      if (node.target.kind === "property") {
+        const receiver = evalNode(node.target.receiver, context, locals, depth);
+        if (receiver == null) return failure("EvaluationError", "Cannot assign a property on null", node.range);
+        (receiver as Record<string, unknown>)[node.target.name] = value;
+        return value;
+      }
+      if (node.target.kind === "index") {
+        const receiver = evalNode(node.target.receiver, context, locals, depth);
+        const index = evalNode(node.target.index, context, locals, depth);
+        const operator = list(context.functions).find(item => item.operator === "[]=" && matchesType(item.receiverType, receiver));
+        if (operator) return runFunction(operator, receiver, [index, value], context, locals, depth, node.range);
+        if (receiver instanceof Map) receiver.set(index, value);
+        else if (receiver != null) (receiver as Record<string, unknown>)[String(index)] = value;
+        else return failure("EvaluationError", "Cannot assign an index on null", node.range);
+        return value;
+      }
+      return failure("TypeError", "Invalid assignment target", node.range);
+    }
+    case "ifStatement": {
+      const selected = evalNode(node.test, context, locals, depth) ? node.yes : node.no;
+      if (selected) evalNode(selected, context, locals, depth);
+      return null;
+    }
+    case "forEach": {
+      const source = evalNode(node.source, context, locals, depth);
+      if (source == null || typeof (source as Iterable<unknown>)[Symbol.iterator] !== "function")
+        return failure("TypeError", "for requires an iterable collection", node.range);
+      for (const item of source as Iterable<unknown>) {
+        const scoped = Object.create(locals) as Record<string, unknown>;
+        Object.defineProperty(scoped, node.name, { value: item, writable: node.mutable, enumerable: true });
+        try { evalNode(node.body, context, scoped, depth); }
+        catch (signal) { if (signal instanceof LoopSignal) { if (signal.kind === "break") break; else continue; } throw signal; }
+      }
+      return null;
+    }
+    case "while": {
+      let iterations = 0;
+      while (evalNode(node.test, context, locals, depth)) {
+        if (++iterations > 100_000) return failure("EvaluationError", "while exceeded the evaluation limit", node.range);
+        try { evalNode(node.body, context, locals, depth); }
+        catch (signal) { if (signal instanceof LoopSignal) { if (signal.kind === "break") break; else continue; } throw signal; }
+      }
+      return null;
+    }
+    case "repeat": {
+      const count = evalNode(node.count, context, locals, depth);
+      if (!Number.isInteger(count) || (count as number) < 0 || (count as number) > 100_000)
+        return failure("TypeError", "repeat requires a non-negative integer within the evaluation limit", node.range);
+      for (let index = 0; index < (count as number); index++) {
+        try { evalNode(node.body, context, locals, depth); }
+        catch (signal) { if (signal instanceof LoopSignal) { if (signal.kind === "break") break; else continue; } throw signal; }
+      }
+      return null;
+    }
+    case "switch": {
+      const selector = evalNode(node.selector, context, locals, depth);
+      const matching = node.choices.find(choice => choice.value && evalNode(choice.value, context, locals, depth) === selector)
+        ?? node.choices.find(choice => !choice.value);
+      if (matching) evalNode(matching.body, context, locals, depth);
+      return null;
+    }
+    case "break": case "continue": throw new LoopSignal(node.kind, node.range);
+    case "array": return node.elements.map(element => evalNode(element, context, locals, depth));
     case "declare": {
       const functions = context.functions as PlateFunction[] | undefined;
       if (!functions) return failure("EvaluationError", "Function declarations need a function scope", node.range);
@@ -139,7 +244,7 @@ function evalNode(node: Expression, context: PlateContext, locals: Record<string
     }
     case "literal": return node.value;
     case "name":
-      if (Object.hasOwn(locals, node.name)) return locals[node.name];
+      if (node.name in locals) return locals[node.name];
       if (node.name === "input") return context.input;
       return failure("TypeError", `Unknown name '${node.name}'`, node.range);
     case "enum": {
@@ -220,6 +325,7 @@ function evalNode(node: Expression, context: PlateContext, locals: Record<string
 export function evaluateExpression(expression: Expression, context: PlateContext): PlateResult<unknown> {
   try { return { value: evalNode(expression, context, context.values ?? {}, context.internalDepth ?? 0), reasons: [] }; }
   catch (error) {
+    if (error instanceof LoopSignal) return { reasons: [{ type: "TypeError", text: `${error.kind} requires a loop`, range: error.range }] };
     if (error instanceof PlateFailure) return { reasons: [error.reason] };
     return { reasons: [{ type: "EvaluationError", text: error instanceof Error ? error.message : String(error), range: expression.range }] };
   }
@@ -300,14 +406,45 @@ export function evaluateHtmlDom(root: Element, context: PlateContext): PlateResu
 /** Runtime-neutral model validation; hiconic.js can supply the catalog from its reflections. */
 export function validateExpression(expression: Expression, inputType: string, types: PlateTypeCatalog): PlateReason[] {
   const reasons: PlateReason[] = [];
-  const infer = (node: Expression): string | undefined => {
+  const infer = (node: Expression, scope: Record<string, string | undefined> = { input: inputType }): string | undefined => {
     switch (node.kind) {
-      case "declare": return undefined;
-      case "block": return node.expressions.map(infer).at(-1);
+      case "declare": {
+        const body = node.definition.content ?? (node.definition.source ? bodyOf(node.definition).value : undefined);
+        if (body && "kind" in body) {
+          const parameters = Object.fromEntries(node.definition.parameters.map((name, index) =>
+            [name, node.definition.parameterTypes?.[index]]));
+          infer(body, { ...scope, ...parameters, this: node.definition.receiverType });
+        }
+        return undefined;
+      }
+      case "block": {
+        const nested = { ...scope };
+        let last: string | undefined;
+        for (const expression of node.expressions) last = infer(expression, nested);
+        return last;
+      }
+      case "bind": {
+        const actual = infer(node.value, scope);
+        scope[node.name] = node.typeName ?? actual;
+        return scope[node.name];
+      }
+      case "assign": infer(node.target, scope); return infer(node.value, scope);
+      case "ifStatement": infer(node.test, scope); infer(node.yes, scope); if (node.no) infer(node.no, scope); return undefined;
+      case "forEach": {
+        const source = infer(node.source, scope);
+        const element = /^(?:list|set)<(.+)>$/.exec(source ?? "")?.[1];
+        infer(node.body, { ...scope, [node.name]: element });
+        return undefined;
+      }
+      case "while": infer(node.test, scope); infer(node.body, scope); return undefined;
+      case "repeat": infer(node.count, scope); infer(node.body, scope); return undefined;
+      case "switch": infer(node.selector, scope); for (const choice of node.choices) { if (choice.value) infer(choice.value, scope); infer(choice.body, scope); } return undefined;
+      case "break": case "continue": return undefined;
+      case "array": node.elements.forEach(element => infer(element, scope)); return "list";
       case "literal": return node.value instanceof Date ? "date" : typeof node.value;
-      case "name": return node.name === "input" ? inputType : undefined;
+      case "name": return scope[node.name];
       case "property": {
-        const receiver = infer(node.receiver);
+        const receiver = infer(node.receiver, scope);
         const type = receiver ? types.resolve(receiver) : undefined;
         const result = type?.properties?.[node.name];
         if (type && !result) reasons.push({ type: "TypeError", text: `Unknown property '${node.name}' on ${receiver}`, range: node.range });
@@ -321,16 +458,16 @@ export function validateExpression(expression: Expression, inputType: string, ty
         return node.typeName;
       }
       case "typed": {
-        node.positional.forEach(infer); Object.values(node.named).forEach(infer);
+        node.positional.forEach(value => infer(value, scope)); Object.values(node.named).forEach(value => infer(value, scope));
         if (node.typeName === "TimeSpan" && node.positional.length < 2 && !node.named.unit)
           reasons.push({ type: "TypeError", text: "TimeSpan requires a unit, for example ::day", range: node.range });
         return node.typeName;
       }
-      case "unary": infer(node.operand); return node.operator === "!" ? "boolean" : "number";
-      case "binary": { const left = infer(node.left); infer(node.right); return ["+", "-"].includes(node.operator) ? left : "boolean"; }
-      case "conditional": infer(node.test); return infer(node.yes) ?? infer(node.no);
-      case "index": infer(node.receiver); infer(node.index); return undefined;
-      case "call": infer(node.receiver ?? { kind: "literal", value: null, range: node.range }); node.args.forEach(infer); return undefined;
+      case "unary": infer(node.operand, scope); return node.operator === "!" ? "boolean" : "number";
+      case "binary": { const left = infer(node.left, scope); infer(node.right, scope); return ["+", "-"].includes(node.operator) ? left : "boolean"; }
+      case "conditional": infer(node.test, scope); return infer(node.yes, scope) ?? infer(node.no, scope);
+      case "index": infer(node.receiver, scope); infer(node.index, scope); return undefined;
+      case "call": infer(node.receiver ?? { kind: "literal", value: null, range: node.range }, scope); node.args.forEach(arg => infer(arg, scope)); return undefined;
     }
   };
   infer(expression); return reasons;
