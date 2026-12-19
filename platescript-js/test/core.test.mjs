@@ -83,6 +83,8 @@ test("source declarations persist across template segments and bind members and 
     + '${input["name"]}', { input: { __plateType: "demo.Person", name: "Ada" } }).value, "Ada");
   assert.match(evaluateTemplate('%{ function greet(name: string): string { name; } }${greet(2)}', {}).reasons[0].text,
     /expects string/);
+  assert.match(evaluateTemplate('%{ function wrong(): string { 3; } }${wrong()}', {}).reasons[0].text,
+    /must return string/);
   assert.equal(evaluateTemplate('%{ function first(value: string): string { value; }; '
     + 'function second(value: string): string { first(value); } }${second("Ada")}', {}).value, "Ada");
   assert.equal(evaluateTemplate('${{ function local(value: string): string { value; }; local("yes"); }}', {}).value, "yes");

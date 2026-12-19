@@ -69,7 +69,10 @@ function runFunction(definition: PlateFunction, receiver: unknown, args: unknown
     const parsed: PlateResult<Expression> = definition.content
       ? { value: definition.content as Expression, reasons: [] } : bodyOf(definition);
     if (parsed.reasons.length) return failure("ParseError", parsed.reasons[0].text, range);
-    return evalNode(parsed.value!, bodyContext, { ...locals, ...values, self: receiver, this: receiver, input: invocation }, depth + 1);
+    const result = evalNode(parsed.value!, bodyContext, { ...locals, ...values, self: receiver, this: receiver, input: invocation }, depth + 1);
+    if (result != null && !matchesType(definition.resultType, result))
+      return failure("TypeError", `${definition.name} must return ${definition.resultType}`, range);
+    return result;
   }
   if (definition.native) return definition.native(receiver, args, context);
   return failure("TypeError", `Function '${definition.name}' has no implementation`, range);
