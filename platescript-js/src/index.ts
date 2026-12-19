@@ -44,6 +44,7 @@ export type Expression =
   | { kind: "switch"; selector: Expression; choices: { value?: Expression; body: Expression }[]; range: SourceRange }
   | { kind: "break" | "continue"; range: SourceRange }
   | { kind: "array"; elements: Expression[]; range: SourceRange }
+  | { kind: "typedCollection"; collection: "list" | "set"; elementType: string; elements: Expression[]; range: SourceRange }
   | { kind: "literal"; value: unknown; range: SourceRange }
   | { kind: "name"; name: string; range: SourceRange }
   | { kind: "enum"; typeName?: string; constant: string; range: SourceRange }
@@ -181,6 +182,23 @@ class ExpressionParser {
       const constant = this.take(); return { kind: "enum", constant: constant.text, range: { from: token.range.from, to: constant.range.to } };
     }
     if (/^[A-Za-z_]\w*$/.test(token.text)) {
+      if ((token.text === "list" || token.text === "set") && this.peek().text === "<") {
+        this.take();
+        let depth = 1; let elementType = "";
+        while (depth && this.peek().text !== "<eof>") {
+          const part = this.take().text;
+          if (part === "<") depth++;
+          else if (part === ">") { if (--depth === 0) break; }
+          elementType += part;
+        }
+        if (depth || !elementType || this.peek().text !== "[") {
+          this.issue ??= { type: "ParseError", text: `Expected ${token.text}<type>[...]`, range: this.peek().range };
+          return { kind: "literal", value: null, range: token.range };
+        }
+        this.take(); const elements = this.arguments("]");
+        return { kind: "typedCollection", collection: token.text, elementType, elements,
+          range: { from: token.range.from, to: this.tokens[this.at - 1].range.to } };
+      }
       let qualified = token.text; let cursor = this.at;
       while (this.tokens[cursor]?.text === "." && /^[A-Za-z_]\w*$/.test(this.tokens[cursor + 1]?.text ?? "")) {
         qualified += "." + this.tokens[cursor + 1].text; cursor += 2;

@@ -6,6 +6,6 @@
   <version>1.0.7</version><packaging>pom</packaging>
   <dependencies>
     <dependency><groupId>dev.hiconic.explate</groupId><artifactId>explate-api-model</artifactId><version>${V.dev.hiconic.explate}</version></dependency>
-    <dependency><groupId>dev.hiconic.explate</groupId><artifactId>platescript-js</artifactId><version>${V.dev.hiconic.explate}</version></dependency>
+    <dependency><groupId>dev.hiconic.explate</groupId><artifactId>platescript-js</artifactId><version>${V.dev.hiconic.explate}</version><type>pom</type></dependency>
   </dependencies>
 </project>

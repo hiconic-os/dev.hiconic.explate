@@ -237,6 +237,12 @@ function evalNode(node: Expression, context: PlateContext, locals: Record<string
     }
     case "break": case "continue": throw new LoopSignal(node.kind, node.range);
     case "array": return node.elements.map(element => evalNode(element, context, locals, depth));
+    case "typedCollection": {
+      const elements = node.elements.map(element => evalNode(element, context, locals, depth));
+      for (const element of elements) if (!matchesType(node.elementType, element))
+        return failure("TypeError", `${node.collection} element must be ${node.elementType}`, node.range);
+      return node.collection === "set" ? new Set(elements) : elements;
+    }
     case "declare": {
       const functions = context.functions as PlateFunction[] | undefined;
       if (!functions) return failure("EvaluationError", "Function declarations need a function scope", node.range);
@@ -315,6 +321,20 @@ function evalNode(node: Expression, context: PlateContext, locals: Record<string
       return context.construct?.(node.typeName, values) ?? { __plateType: node.typeName, ...values };
     }
     case "call": {
+      if (!node.receiver && node.name === "map") {
+        if (node.args.length !== 3 || node.args[1].kind !== "name")
+          return failure("TypeError", "map expects an iterable, a variable, and one body expression", node.range);
+        const source = evalNode(node.args[0], context, locals, depth);
+        if (source == null || typeof source === "string" || typeof (source as Iterable<unknown>)[Symbol.iterator] !== "function")
+          return failure("TypeError", "map needs an iterable list or set", node.args[0].range);
+        const result: unknown[] = [];
+        for (const item of source as Iterable<unknown>) {
+          const scoped = Object.create(locals) as Record<string, unknown>;
+          Object.defineProperty(scoped, node.args[1].name, { value: item, writable: false, enumerable: true });
+          result.push(evalNode(node.args[2], context, scoped, depth));
+        }
+        return result;
+      }
       const receiver = node.receiver ? evalNode(node.receiver, context, locals, depth) : undefined;
       const args = node.args.map(item => evalNode(item, context, locals, depth));
       const functionDef = list(context.functions).find(item => item.name === node.name &&
@@ -455,6 +475,7 @@ export function validateExpression(expression: Expression, inputType: string, ty
       case "switch": infer(node.selector, scope); for (const choice of node.choices) { if (choice.value) infer(choice.value, scope); infer(choice.body, scope); } return undefined;
       case "break": case "continue": return undefined;
       case "array": node.elements.forEach(element => infer(element, scope)); return "list";
+      case "typedCollection": node.elements.forEach(element => infer(element, scope)); return `${node.collection}<${node.elementType}>`;
       case "literal": return node.value instanceof Date ? "date" : typeof node.value;
       case "name": return scope[node.name];
       case "property": {
@@ -481,7 +502,21 @@ export function validateExpression(expression: Expression, inputType: string, ty
       case "binary": { const left = infer(node.left, scope); infer(node.right, scope); return ["+", "-"].includes(node.operator) ? left : "boolean"; }
       case "conditional": infer(node.test, scope); return infer(node.yes, scope) ?? infer(node.no, scope);
       case "index": infer(node.receiver, scope); infer(node.index, scope); return undefined;
-      case "call": infer(node.receiver ?? { kind: "literal", value: null, range: node.range }, scope); node.args.forEach(arg => infer(arg, scope)); return undefined;
+      case "call": {
+        if (!node.receiver && node.name === "map") {
+          if (node.args.length !== 3 || node.args[1].kind !== "name") {
+            reasons.push({ type: "TypeError", text: "map expects an iterable, a variable, and one body expression", range: node.range });
+            return undefined;
+          }
+          const source = infer(node.args[0], scope);
+          const element = /^(?:list|set)<(.+)>$/.exec(source ?? "")?.[1];
+          if (source && !element) reasons.push({ type: "TypeError", text: "map needs a typed list or set", range: node.args[0].range });
+          const result = infer(node.args[2], { ...scope, [node.args[1].name]: element });
+          return `list<${result ?? "object"}>`;
+        }
+        infer(node.receiver ?? { kind: "literal", value: null, range: node.range }, scope);
+        node.args.forEach(arg => infer(arg, scope)); return undefined;
+      }
     }
   };
   infer(expression); return reasons;

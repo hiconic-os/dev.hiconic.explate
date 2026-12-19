@@ -31,6 +31,14 @@ test("native evaluation escapes HTML and preserves plain text", () => {
   assert.equal(evaluateTemplate("Hello ${input.name}", context).value, "Hello Ada & Grace");
 });
 
+test("modern map groups its body and accepts a typed list literal", () => {
+  const source = "<p>${map(list<integer>[1, 2], item, item + 1).size()}</p>";
+  const parsed = parseTemplate(source);
+  assert.deepEqual(parsed.reasons, []);
+  assert.deepEqual(validateExpression(parsed.value.segments[1].expression, "demo.Order", model), []);
+  assert.equal(evaluateTemplate(source, { input: null }).value, "<p>2</p>");
+});
+
 test("model reflection drives property and qualified enum validation", () => {
   assert.deepEqual(validateExpression(parseExpression("input.name").value, "demo.Order", model), []);
   assert.match(validateExpression(parseExpression("input.missing").value, "demo.Order", model)[0].text, /Unknown property/);

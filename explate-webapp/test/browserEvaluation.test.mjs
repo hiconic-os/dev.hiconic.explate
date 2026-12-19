@@ -14,6 +14,7 @@ const types = [{ signature: "demo.Order", kind: "entity", properties: [
 
 test("the Explate browser adapter evaluates catalog examples without a service call", () => {
   assert.equal(evaluateInBrowser("<p>${input.name}</p>", useCase, types).html, "<p>Ada &amp; Grace</p>");
+  assert.equal(evaluateInBrowser("<p>${map(list<integer>[1, 2], item, item + 1).size()}</p>", useCase, types).html, "<p>2</p>");
   assert.ok(exampleInput(useCase.exampleInput).created instanceof Date);
   const graph = exampleInput(JSON.stringify({ _type: "demo.Order", _id: 1,
     customer: { _type: "demo.Customer", _id: 2, name: "Ada" }, owner: { _ref: 2 } }));

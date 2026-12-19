@@ -1,6 +1,6 @@
 # Explate
 
-Explate is a guide to modeled templates. A use case contributes a typed input,
+Explate is a guide to PlateScript, the template language implemented in Java and TypeScript. A use case contributes a typed input,
 available instructions and value descriptors, and an HTML example. The first
 demo combines a short guide with a live view of the models and template experts
 actually registered by the application. Registrable Markdown documentation is
