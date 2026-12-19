@@ -21,6 +21,11 @@ input.fileSize = 125000n;
 input.created = new Date("2026-12-19T10:30:00Z");
 const typeSignature = Resource.getTypeSignature();
 const catalog = new HiconicTypeCatalog({ findType: signature => signature === typeSignature ? Resource : undefined });
+const functions = [
+  { name: "label", parameters: ["value", "suffix"], source: 'input.value + " [" + input.suffix + "]"' },
+  { name: "decorate", receiverType: "string", parameters: ["role"], source: 'input.receiver + " (" + input.role + ")"' },
+  { name: "announce", parameters: ["text"], source: "emit(input.text)" }
+];
 const reflected = catalog.resolve(typeSignature);
 modelName.textContent = typeSignature;
 for (const [name, type] of Object.entries(reflected?.properties ?? {})) {
@@ -39,6 +44,7 @@ const examples = [
   { name: "Resource card", source: `<article>\n  <h2>Resource: \${input.name}</h2>\n  <p>Created: \${input.created.format("dd.MM.yyyy")}</p>\n  <p>Type: \${input.mimeType}</p>\n  <p>Prepared by \${input.creator}</p>\n</article>` },
   { name: "Condition and text", source: `<article>\n  <h2>\${input.name}</h2>\n  <p>\${input.fileSize > 100000 ? "Large resource" : "Small resource"}</p>\n  <p>\${"Prepared by " + input.creator}</p>\n</article>` },
   { name: "Date arithmetic", source: `<article>\n  <h2>Resource schedule</h2>\n  <p>Created: \${input.created.format("dd.MM.yyyy")}</p>\n  <p>Follow-up: \${(input.created + TimeSpan{2, ::day}).format("dd.MM.yyyy")}</p>\n</article>` },
+  { name: "PlateScript bodies", source: `<article>\n  <h2>\${label(input.name, "PDF")}</h2>\n  <p>\${input.creator.decorate("reviewer")}</p>\n  <p>%{announce("Generated entirely in this browser")}</p>\n</article>` },
   { name: "Try an error", source: `<article>\n  <h2>Find the problem</h2>\n  <p>\${input.unknownProperty}</p>\n</article>` }
 ];
 for (const [index, example] of examples.entries()) {
@@ -69,7 +75,7 @@ function render() {
     if (parsed.value) for (const segment of parsed.value.segments) if (segment.kind !== "text")
       reasons.push(...validateExpression(segment.expression, typeSignature, catalog));
     if (reasons.length) { displayReasons(reasons); return; }
-    const evaluated = evaluateTemplate(parsed.value!, { input, inputType: typeSignature, types: catalog, zone: "UTC" }, "html");
+    const evaluated = evaluateTemplate(parsed.value!, { input, inputType: typeSignature, types: catalog, functions, zone: "UTC" }, "html");
     if (evaluated.reasons.length) { displayReasons(evaluated.reasons); return; }
     issues.hidden = true;
     issues.textContent = "";
