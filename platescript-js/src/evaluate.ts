@@ -34,15 +34,28 @@ const receiverType = (value: unknown): string | undefined => {
 
 function runFunction(definition: PlateFunction, receiver: unknown, args: unknown[], context: PlateContext,
   locals: Record<string, unknown>, depth: number, range: SourceRange): unknown {
-  if (definition.native) return definition.native(receiver, args, context);
-  if (!definition.source) return failure("TypeError", `Function '${definition.name}' has no implementation`, range);
-  const parsed = bodyOf(definition);
-  if (parsed.reasons.length) return failure("ParseError", parsed.reasons[0].text, range);
   const values = Object.fromEntries(definition.parameters.map((name, index) => [name, args[index]]));
   const invocation = { receiver, ...values };
   // The body may use the primitive spelling of its own operator without recursing.
-  const bodyContext = definition.operator ? { ...context, functions: list(context.functions).filter(item => item !== definition) } : context;
-  return evalNode(parsed.value!, bodyContext, { ...locals, ...values, self: receiver, input: invocation }, depth + 1);
+  const bodyContext: PlateContext = { ...context, input: invocation, internalDepth: depth + 1,
+    functions: definition.operator ? list(context.functions).filter(item => item !== definition) : context.functions };
+  if (definition.content && "segments" in definition.content) {
+    if (definition.kind !== "instruction")
+      return failure("TypeError", "Template content is valid only for instruction bodies", range);
+    const evaluated = evaluateTemplate(definition.content, bodyContext, context.outputMode ?? "text");
+    if (evaluated.reasons.length) return failure(evaluated.reasons[0].type, evaluated.reasons[0].text, range);
+    if (!context.append) return failure("EvaluationError", "Template instruction requires an output sink", range);
+    context.append(evaluated.value!);
+    return null;
+  }
+  if (definition.content || definition.source) {
+    const parsed: PlateResult<Expression> = definition.content
+      ? { value: definition.content as Expression, reasons: [] } : bodyOf(definition);
+    if (parsed.reasons.length) return failure("ParseError", parsed.reasons[0].text, range);
+    return evalNode(parsed.value!, bodyContext, { ...locals, ...values, self: receiver, input: invocation }, depth + 1);
+  }
+  if (definition.native) return definition.native(receiver, args, context);
+  return failure("TypeError", `Function '${definition.name}' has no implementation`, range);
 }
 
 function builtInCall(name: string, receiver: unknown, args: unknown[], context: PlateContext, range: SourceRange): unknown {
@@ -169,7 +182,7 @@ function evalNode(node: Expression, context: PlateContext, locals: Record<string
 }
 
 export function evaluateExpression(expression: Expression, context: PlateContext): PlateResult<unknown> {
-  try { return { value: evalNode(expression, context, context.values ?? {}, 0), reasons: [] }; }
+  try { return { value: evalNode(expression, context, context.values ?? {}, context.internalDepth ?? 0), reasons: [] }; }
   catch (error) {
     if (error instanceof PlateFailure) return { reasons: [error.reason] };
     return { reasons: [{ type: "EvaluationError", text: error instanceof Error ? error.message : String(error), range: expression.range }] };
@@ -199,7 +212,7 @@ export class PlateEvaluationTask {
     while (this.at < this.template.segments.length && remaining-- > 0) {
       const segment = this.template.segments[this.at++];
       if (segment.kind === "text") { this.output += segment.text; continue; }
-      const scopedContext = { ...this.context, emit: (item: unknown) => {
+      const scopedContext = { ...this.context, outputMode: this.mode, append: (value: string) => { this.output += value; }, emit: (item: unknown) => {
         const rendered = renderValue(item);
         this.output += this.mode === "html" ? escapeHtml(rendered) : rendered;
       } };

@@ -8,12 +8,20 @@ export interface PlateTypeCatalog { resolve(signature: string): PlateType | unde
 export type PlateFunction = { name: string; parameters: readonly string[]; resultType?: string; receiverType?: string;
   /** Optional operator spelling for a member implementation; parsed with normal precedence. */
   operator?: string;
+  /** An already parsed body. It takes precedence over source and needs no parser at call time. */
+  content?: Expression | PlateTemplate;
+  /** Template content emits to the caller's sink when used as an instruction. */
+  kind?: "function" | "instruction";
   native?: (receiver: unknown, args: unknown[], context: PlateContext) => unknown;
   source?: string };
 export type PlateContext = { input: unknown; inputType?: string; types?: PlateTypeCatalog;
   functions?: readonly PlateFunction[]; values?: Record<string, unknown>;
   /** Output sink available while evaluating a template or an instruction body. */
   emit?: (value: unknown) => void;
+  /** Raw template text sink, used when a modeled template is an instruction body. */
+  append?: (text: string) => void;
+  outputMode?: "text" | "html";
+  internalDepth?: number;
   readProperty?: (value: unknown, name: string) => unknown;
   construct?: (signature: string, values: Record<string, unknown>) => unknown;
   projectTemporal?: (original: unknown, shifted: Date) => unknown;

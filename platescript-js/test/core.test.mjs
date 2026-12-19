@@ -102,6 +102,24 @@ test("a source-defined instruction can emit from a silent template expression", 
   assert.match(evaluateExpression(parseExpression('emit("x")').value, context).reasons[0].text, /output sink/);
 });
 
+test("modeled expression content takes precedence over source for functions and members", () => {
+  const content = parseExpression('"Hello " + input.person').value;
+  const memberContent = parseExpression('input.receiver + "!"').value;
+  const context = { input: { name: "Ada" }, functions: [
+    { name: "greet", parameters: ["person"], source: "invalid source", content },
+    { name: "excited", receiverType: "string", parameters: [], source: "invalid source", content: memberContent }
+  ] };
+  assert.equal(evaluateTemplate("${greet(input.name)} ${input.name.excited()}", context).value, "Hello Ada Ada!");
+});
+
+test("modeled template content acts as an instruction body without parsing it at invocation", () => {
+  const content = parseTemplate("<strong>${input.value}</strong>").value;
+  const context = { input: { name: "Ada" }, functions: [{ name: "show", kind: "instruction", parameters: ["value"], content }] };
+  assert.equal(evaluateTemplate("<p>%{show(input.name)}</p>", context, "html").value, "<p><strong>Ada</strong></p>");
+  assert.match(evaluateTemplate("${show(input.name)}", { ...context,
+    functions: [{ name: "show", parameters: ["value"], content }] }).reasons[0].text, /instruction bodies/);
+});
+
 test("evaluation can resume by segment budget", () => {
   const parsed = parseTemplate("A${input.name}B${input.name}C").value;
   const task = new PlateEvaluationTask(parsed, { input: { name: "!" } });

@@ -24,6 +24,8 @@ evaluateTemplate('${input.name.decorate("?")}', { input: { name: "Ada" }, functi
 
 Source-defined output actions can call `emit(value)` from a silent `%{...}` expression. Structural `%(...)` instructions and their blocks are not yet handled by this TypeScript parser.
 
+A registry may pass `content: parseExpression(source).value` instead of `source`. The evaluator then uses that expression model directly. For an instruction, `content` may also be a parsed `PlateTemplate`; its text and output expressions are written to the caller's sink. This is the lower-level execution path that source parsing feeds. Value functions and members require expression content.
+
 `evaluateTemplate(..., "html")` escapes expression output. `evaluateHtmlDom` instead evaluates text nodes and attributes on a cloned DOM tree. The included demo evaluates an actual hiconic.js `Resource` model instance and builds to static files with `npm run demo:build`.
 
 Current scope is an expression and interpolation core. PlateScript declarations, template instructions, and structural HTML/WYSIWYG loops are still to be ported before it can replace the Java evaluator. The demo intentionally exposes only the supported subset.
