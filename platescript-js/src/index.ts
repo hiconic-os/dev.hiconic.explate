@@ -5,7 +5,8 @@ export type PlateResult<T> = { value: T; reasons: [] } | { value?: never; reason
 export type PlateType = { signature: string; kind: "entity" | "enum" | "scalar" | "collection";
   properties?: Record<string, string>; constants?: readonly string[] };
 export interface PlateTypeCatalog { resolve(signature: string): PlateType | undefined }
-export type PlateFunction = { name: string; parameters: readonly string[]; resultType?: string; receiverType?: string;
+export type PlateFunction = { name: string; parameters: readonly string[]; parameterTypes?: readonly string[];
+  resultType?: string; receiverType?: string;
   /** Optional operator spelling for a member implementation; parsed with normal precedence. */
   operator?: string;
   /** An already parsed body. It takes precedence over source and needs no parser at call time. */
@@ -22,12 +23,16 @@ export type PlateContext = { input: unknown; inputType?: string; types?: PlateTy
   append?: (text: string) => void;
   outputMode?: "text" | "html";
   internalDepth?: number;
+  /** Internal: top-level silent script definitions are visible to later template segments. */
+  internalRootScript?: boolean;
   readProperty?: (value: unknown, name: string) => unknown;
   construct?: (signature: string, values: Record<string, unknown>) => unknown;
   projectTemporal?: (original: unknown, shifted: Date) => unknown;
   locale?: string; zone?: string };
 
 export type Expression =
+  | { kind: "block"; expressions: Expression[]; range: SourceRange }
+  | { kind: "declare"; definition: PlateFunction; range: SourceRange }
   | { kind: "literal"; value: unknown; range: SourceRange }
   | { kind: "name"; name: string; range: SourceRange }
   | { kind: "enum"; typeName?: string; constant: string; range: SourceRange }
@@ -178,8 +183,98 @@ class ExpressionParser {
 }
 
 export function parseExpression(source: string, offset = 0): PlateResult<Expression> {
+  const special = parseDeclarationOrBlock(source, offset);
+  if (special) return special;
   const tokens = tokenize(source, offset);
   return tokens.reasons.length ? { reasons: tokens.reasons } : new ExpressionParser(tokens.value!).parse();
+}
+
+function parseDeclarationOrBlock(source: string, offset: number): PlateResult<Expression> | undefined {
+  const trimmed = source.trim();
+  const from = offset + source.indexOf(trimmed);
+  const range = { from, to: from + trimmed.length };
+  const whole = trimmed.startsWith("{") && balancedEnd(trimmed, 0, "{", "}") === trimmed.length - 1;
+  if (whole) return parseBlock(trimmed.slice(1, -1), from + 1, range);
+  if (splitTopLevel(trimmed, ";").length > 1) return parseBlock(trimmed, from, range);
+  if (trimmed.startsWith("function ") || trimmed.startsWith("operator ")) {
+    const operator = trimmed.startsWith("operator ");
+    const keyword = operator ? "operator" : "function";
+    const open = trimmed.indexOf("(", keyword.length);
+    if (open < 0) return fail("ParseError", "Missing function parameter list", range);
+    const declaredName = trimmed.slice(keyword.length, open).trim();
+    if (!operator && !/^[A-Za-z_]\w*$/.test(declaredName)) return fail("ParseError", `Invalid function name '${declaredName}'`, range);
+    if (operator && !["+", "-", "*", "/", "==", "!=", "<", "<=", ">", ">=", "[]"].includes(declaredName))
+      return fail("ParseError", `Unsupported operator '${declaredName}'`, range);
+    const close = balancedEnd(trimmed, open, "(", ")");
+    if (close < 0) return fail("ParseError", "Unclosed function parameter list", range);
+    const tail = trimmed.slice(close + 1).trim();
+    const bodyOpen = tail.indexOf("{");
+    if (!tail.startsWith(":") || bodyOpen < 0 || balancedEnd(tail, bodyOpen, "{", "}") !== tail.length - 1)
+      return fail("ParseError", "Function needs a result type and a braced body", range);
+    const resultType = tail.slice(1, bodyOpen).trim();
+    if (!resultType) return fail("ParseError", "Missing function result type", range);
+    const parameters = splitTopLevel(trimmed.slice(open + 1, close), ",", true).filter(Boolean).map(part => part.trim());
+    const declared = parameters.map(part => /^([A-Za-z_]\w*)\s*:\s*(.+)$/.exec(part));
+    if (declared.some(match => !match)) return fail("ParseError", "Every parameter needs a name and a type", range);
+    const names = declared.map(match => match![1]);
+    if (new Set(names).size !== names.length) return fail("ParseError", "Duplicate function parameter", range);
+    if (operator && (names.length !== 2 || names[0] !== "this"))
+      return fail("ParseError", "A binary operator needs (this: Type, other: Type)", range);
+    const body = parseBlock(tail.slice(bodyOpen + 1, -1), from + trimmed.indexOf(tail) + bodyOpen + 1,
+      { from: from + trimmed.indexOf(tail) + bodyOpen, to: range.to });
+    if (body.reasons.length) return body;
+    const operatorNames: Record<string, string> = { "+": "add", "-": "subtract", "*": "multiply", "/": "divide", "[]": "get",
+      "==": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge" };
+    const definition: PlateFunction = { name: operator ? operatorNames[declaredName] : declaredName,
+      parameters: names[0] === "this" ? names.slice(1) : names,
+      parameterTypes: declared.slice(names[0] === "this" ? 1 : 0).map(match => match![2].trim()), resultType,
+      receiverType: names[0] === "this" ? declared[0]![2].trim() : undefined,
+      operator: operator ? declaredName : undefined, content: body.value! };
+    return ok({ kind: "declare", definition, range });
+  }
+  return undefined;
+}
+
+function parseBlock(body: string, offset: number, range: SourceRange): PlateResult<Expression> {
+  const expressions: Expression[] = [];
+  let cursor = 0;
+  for (const statement of splitTopLevel(body, ";")) {
+    const start = body.indexOf(statement, cursor);
+    cursor = start + statement.length + 1;
+    const code = statement.trim();
+    if (!code) continue;
+    const parsed = parseExpression(code, offset + start + statement.indexOf(code));
+    if (parsed.reasons.length) return parsed;
+    expressions.push(parsed.value!);
+  }
+  return expressions.length ? ok({ kind: "block", expressions, range })
+    : fail("ParseError", "Empty function body", range);
+}
+
+function splitTopLevel(source: string, separator: string, generic = false): string[] {
+  const result: string[] = []; let start = 0; let depth = 0; let quote = "";
+  for (let i = 0; i < source.length; i++) {
+    const char = source[i];
+    if (quote) { if (char === quote && source[i - 1] !== "\\") quote = ""; continue; }
+    if (char === "'" || char === '"') { quote = char; continue; }
+    if ("([{<".includes(char) && (char !== "<" || generic)) depth++;
+    else if (")]}".includes(char) || (generic && char === ">")) depth--;
+    else if (char === separator && depth === 0) { result.push(source.slice(start, i)); start = i + 1; }
+  }
+  result.push(source.slice(start));
+  return result;
+}
+
+function balancedEnd(source: string, open: number, opening: string, closing: string): number {
+  let depth = 0; let quote = "";
+  for (let i = open; i < source.length; i++) {
+    const char = source[i];
+    if (quote) { if (char === quote && source[i - 1] !== "\\") quote = ""; continue; }
+    if (char === "'" || char === '"') { quote = char; continue; }
+    if (char === opening) depth++;
+    else if (char === closing && --depth === 0) return i;
+  }
+  return -1;
 }
 
 /** A resumable scanner: a caller decides how many UTF-16 units each UI slice consumes. */

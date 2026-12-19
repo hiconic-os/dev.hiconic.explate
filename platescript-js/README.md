@@ -24,8 +24,21 @@ evaluateTemplate('${input.name.decorate("?")}', { input: { name: "Ada" }, functi
 
 Source-defined output actions can call `emit(value)` from a silent `%{...}` expression. Structural `%(...)` instructions and their blocks are not yet handled by this TypeScript parser.
 
+Functions can also be declared in PlateScript itself. `this` makes a function a member; `operator` binds an existing operator spelling to that member. The final expression in the body supplies the result.
+
+```platescript
+%{ function greet(name: string): string { "Hello " + name; } }
+%{ function decorate(this: string, suffix: string): string { this + suffix; } }
+%{ operator +(this: integer, other: integer): integer { this * other; } }
+${greet("Ada")}
+${"Ada".decorate("!")}
+${2 + 3}
+```
+
+The TypeScript evaluator currently accepts expression bodies and sequential declarations. Java also supports control flow and lexical declarations inside bodies. The TypeScript port does not yet support those body forms or structural template instructions.
+
 A registry may pass `content: parseExpression(source).value` instead of `source`. The evaluator then uses that expression model directly. For an instruction, `content` may also be a parsed `PlateTemplate`; its text and output expressions are written to the caller's sink. This is the lower-level execution path that source parsing feeds. Value functions and members require expression content.
 
 `evaluateTemplate(..., "html")` escapes expression output. `evaluateHtmlDom` instead evaluates text nodes and attributes on a cloned DOM tree. The included demo evaluates an actual hiconic.js `Resource` model instance and builds to static files with `npm run demo:build`.
 
-Current scope is an expression and interpolation core. PlateScript declarations, template instructions, and structural HTML/WYSIWYG loops are still to be ported before it can replace the Java evaluator. The demo intentionally exposes only the supported subset.
+Current scope is an expression and interpolation core. Template instructions and structural HTML/WYSIWYG loops are still to be ported before it can replace the Java evaluator. The demo intentionally exposes only the supported subset.

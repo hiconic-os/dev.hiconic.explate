@@ -45,6 +45,12 @@ const examples = [
   { name: "Condition and text", source: `<article>\n  <h2>\${input.name}</h2>\n  <p>\${input.fileSize > 100000 ? "Large resource" : "Small resource"}</p>\n  <p>\${"Prepared by " + input.creator}</p>\n</article>` },
   { name: "Date arithmetic", source: `<article>\n  <h2>Resource schedule</h2>\n  <p>Created: \${input.created.format("dd.MM.yyyy")}</p>\n  <p>Follow-up: \${(input.created + TimeSpan{2, ::day}).format("dd.MM.yyyy")}</p>\n</article>` },
   { name: "PlateScript bodies", source: `<article>\n  <h2>\${label(input.name, "PDF")}</h2>\n  <p>\${input.creator.decorate("reviewer")}</p>\n  <p>%{announce("Generated entirely in this browser")}</p>\n</article>` },
+  { name: "Declare functions and members", source: `<article>
+  %{ function display(name: string): string { "Prepared by " + name; } }
+  %{ function marked(this: string, suffix: string): string { this + suffix; } }
+  <h2>\${input.name.marked(" ✓")}</h2>
+  <p>\${display(input.creator)}</p>
+</article>` },
   { name: "Try an error", source: `<article>\n  <h2>Find the problem</h2>\n  <p>\${input.unknownProperty}</p>\n</article>` }
 ];
 for (const [index, example] of examples.entries()) {

@@ -74,6 +74,22 @@ test("modelled functions can be implemented in PlateScript itself", () => {
   assert.equal(evaluateTemplate("${greet(input.name)}", context).value, "Hello Ada");
 });
 
+test("source declarations persist across template segments and bind members and operators", () => {
+  assert.equal(evaluateTemplate('%{ function greet(name: string): string { name + "!"; } }${greet("Ada")}', {}).value, "Ada!");
+  assert.equal(evaluateTemplate('%{ function decorate(this: string, suffix: string): string { this + suffix; } }'
+    + '${"Ada".decorate("!")}', {}).value, "Ada!");
+  assert.equal(evaluateTemplate('%{ operator +(this: integer, other: integer): integer { this * other; } }${2 + 3}', {}).value, "6");
+  assert.equal(evaluateTemplate('%{ operator [](this: demo.Person, key: string): string { this.name; } }'
+    + '${input["name"]}', { input: { __plateType: "demo.Person", name: "Ada" } }).value, "Ada");
+  assert.match(evaluateTemplate('%{ function greet(name: string): string { name; } }${greet(2)}', {}).reasons[0].text,
+    /expects string/);
+  assert.equal(evaluateTemplate('%{ function first(value: string): string { value; }; '
+    + 'function second(value: string): string { first(value); } }${second("Ada")}', {}).value, "Ada");
+  assert.equal(evaluateTemplate('${{ function local(value: string): string { value; }; local("yes"); }}', {}).value, "yes");
+  assert.match(evaluateTemplate('${{ function local(value: string): string { value; }; local("yes"); }}'
+    + '${local("no")}', {}).reasons[0].text, /Unknown PlateScript function/);
+});
+
 test("one PlateScript body serves member calls and operator spelling", () => {
   const context = { input: { name: "Ada" }, functions: [{ name: "decorate", receiverType: "string",
     parameters: ["suffix"], operator: "+", source: 'input.receiver + input.suffix + "!"' }] };

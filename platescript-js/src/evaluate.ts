@@ -32,8 +32,25 @@ const receiverType = (value: unknown): string | undefined => {
   return typed?.__plateType ?? typed?.entityType?.()?.getTypeSignature?.();
 };
 
+const matchesType = (expected: string | undefined, value: unknown): boolean => {
+  if (!expected || expected === "object") return true;
+  const actual = receiverType(value);
+  if (actual === expected) return true;
+  if (actual === "number") return expected === "integer" ? Number.isInteger(value) :
+    ["long", "float", "double", "decimal", "number"].includes(expected);
+  if (actual === "date") return expected === "date" || expected === "Date";
+  return false;
+};
+
 function runFunction(definition: PlateFunction, receiver: unknown, args: unknown[], context: PlateContext,
   locals: Record<string, unknown>, depth: number, range: SourceRange): unknown {
+  if (args.length !== definition.parameters.length)
+    return failure("TypeError", `${definition.name} expects ${definition.parameters.length} arguments`, range);
+  if (definition.receiverType && !matchesType(definition.receiverType, receiver))
+    return failure("TypeError", `${definition.name} expects receiver ${definition.receiverType}`, range);
+  for (let i = 0; i < args.length; i++)
+    if (!matchesType(definition.parameterTypes?.[i], args[i]))
+      return failure("TypeError", `Argument '${definition.parameters[i]}' expects ${definition.parameterTypes?.[i]}`, range);
   const values = Object.fromEntries(definition.parameters.map((name, index) => [name, args[index]]));
   const invocation = { receiver, ...values };
   // The body may use the primitive spelling of its own operator without recursing.
@@ -52,7 +69,7 @@ function runFunction(definition: PlateFunction, receiver: unknown, args: unknown
     const parsed: PlateResult<Expression> = definition.content
       ? { value: definition.content as Expression, reasons: [] } : bodyOf(definition);
     if (parsed.reasons.length) return failure("ParseError", parsed.reasons[0].text, range);
-    return evalNode(parsed.value!, bodyContext, { ...locals, ...values, self: receiver, input: invocation }, depth + 1);
+    return evalNode(parsed.value!, bodyContext, { ...locals, ...values, self: receiver, this: receiver, input: invocation }, depth + 1);
   }
   if (definition.native) return definition.native(receiver, args, context);
   return failure("TypeError", `Function '${definition.name}' has no implementation`, range);
@@ -101,6 +118,22 @@ function shiftedDate(value: unknown, span: TimeSpan, subtract: boolean, context:
 function evalNode(node: Expression, context: PlateContext, locals: Record<string, unknown>, depth: number): unknown {
   if (depth > 64) return failure("EvaluationError", "PlateScript call depth exceeded", node.range);
   switch (node.kind) {
+    case "block": {
+      let value: unknown = null;
+      const scoped = { ...locals };
+      const bodyContext = { ...context, functions: context.internalRootScript ? context.functions : [...list(context.functions)],
+        internalRootScript: false };
+      for (const expression of node.expressions) value = evalNode(expression, bodyContext, scoped, depth);
+      return value;
+    }
+    case "declare": {
+      const functions = context.functions as PlateFunction[] | undefined;
+      if (!functions) return failure("EvaluationError", "Function declarations need a function scope", node.range);
+      if (functions.some(item => item.name === node.definition.name && item.receiverType === node.definition.receiverType))
+        return failure("TypeError", `Function '${node.definition.name}' is already declared`, node.range);
+      functions.push(node.definition);
+      return null;
+    }
     case "literal": return node.value;
     case "name":
       if (Object.hasOwn(locals, node.name)) return locals[node.name];
@@ -117,7 +150,7 @@ function evalNode(node: Expression, context: PlateContext, locals: Record<string
     case "index": {
       const receiver = evalNode(node.receiver, context, locals, depth);
       const index = evalNode(node.index, context, locals, depth);
-      const operator = list(context.functions).find(item => item.operator === "[]" && item.receiverType === receiverType(receiver));
+      const operator = list(context.functions).find(item => item.operator === "[]" && matchesType(item.receiverType, receiver));
       if (operator) return runFunction(operator, receiver, [index], context, locals, depth, node.range);
       if (receiver instanceof Map) return receiver.get(index);
       if (receiver == null) return failure("EvaluationError", "Cannot index null", node.range);
@@ -126,7 +159,7 @@ function evalNode(node: Expression, context: PlateContext, locals: Record<string
     case "unary": {
       const operand = evalNode(node.operand, context, locals, depth);
       const operator = list(context.functions).find(item => item.operator === node.operator && item.parameters.length === 0
-        && item.receiverType === receiverType(operand));
+		&& item.receiverType !== undefined && matchesType(item.receiverType, operand));
       if (operator) return runFunction(operator, operand, [], context, locals, depth, node.range);
       return node.operator === "!" ? !operand : node.operator === "+" ? Number(operand) : -Number(operand);
     }
@@ -136,7 +169,7 @@ function evalNode(node: Expression, context: PlateContext, locals: Record<string
       if (node.operator === "||") return left || evalNode(node.right, context, locals, depth);
       const right = evalNode(node.right, context, locals, depth);
       const operator = list(context.functions).find(item => item.operator === node.operator && item.parameters.length === 1
-        && item.receiverType === receiverType(left));
+		&& item.receiverType !== undefined && matchesType(item.receiverType, left));
       if (operator) return runFunction(operator, left, [right], context, locals, depth, node.range);
       if ((right as TimeSpan | null)?.__plateTimeSpan && (node.operator === "+" || node.operator === "-"))
         return shiftedDate(left, right as TimeSpan, node.operator === "-", context, node.range);
@@ -174,7 +207,7 @@ function evalNode(node: Expression, context: PlateContext, locals: Record<string
       const receiver = node.receiver ? evalNode(node.receiver, context, locals, depth) : undefined;
       const args = node.args.map(item => evalNode(item, context, locals, depth));
       const functionDef = list(context.functions).find(item => item.name === node.name &&
-        (node.receiver ? item.receiverType === receiverType(receiver) : !item.receiverType));
+        (node.receiver ? item.receiverType !== undefined && matchesType(item.receiverType, receiver) : !item.receiverType));
       if (functionDef) return runFunction(functionDef, receiver, args, context, locals, depth, node.range);
       return builtInCall(node.name, receiver, args, context, node.range);
     }
@@ -205,14 +238,16 @@ export class PlateEvaluationTask {
   private at = 0;
   private output = "";
   private reasons: PlateReason[] = [];
+  private functions: PlateFunction[];
   constructor(private readonly template: PlateTemplate, private readonly context: PlateContext,
-    private readonly mode: "text" | "html" = "text") {}
+    private readonly mode: "text" | "html" = "text") { this.functions = [...list(context.functions)]; }
   step(maxSegments = 32): { done: boolean; progress: number; result?: PlateResult<string> } {
     let remaining = Math.max(1, maxSegments);
     while (this.at < this.template.segments.length && remaining-- > 0) {
       const segment = this.template.segments[this.at++];
       if (segment.kind === "text") { this.output += segment.text; continue; }
-      const scopedContext = { ...this.context, outputMode: this.mode, append: (value: string) => { this.output += value; }, emit: (item: unknown) => {
+      const scopedContext = { ...this.context, functions: this.functions, internalRootScript: segment.kind === "silent",
+        outputMode: this.mode, append: (value: string) => { this.output += value; }, emit: (item: unknown) => {
         const rendered = renderValue(item);
         this.output += this.mode === "html" ? escapeHtml(rendered) : rendered;
       } };
@@ -264,6 +299,8 @@ export function validateExpression(expression: Expression, inputType: string, ty
   const reasons: PlateReason[] = [];
   const infer = (node: Expression): string | undefined => {
     switch (node.kind) {
+      case "declare": return undefined;
+      case "block": return node.expressions.map(infer).at(-1);
       case "literal": return node.value instanceof Date ? "date" : typeof node.value;
       case "name": return node.name === "input" ? inputType : undefined;
       case "property": {
