@@ -625,6 +625,9 @@ header, .tabs, aside, :root[data-theme="light"] header, :root[data-theme="light"
 .property-search { margin-left: 0; width: min(320px, 100%); }
 .function-card-head, .function-card > .function-card-head { display: grid; align-content: start; align-items: start; gap: 7px; }
 .function-card { display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; }
+.function-card-name { display: inline-flex; align-items: baseline; flex-wrap: wrap; column-gap: 3px; }
+.function-owner { color: var(--accent); font-weight: 650; white-space: nowrap; }
+.function-owner-dot { color: var(--muted); }
 .function-card-head strong { display: block; line-height: 1.35; color: var(--text); }
 .function-card .operator-card-title { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
 .function-card .operator-card-title code { display: inline; margin: 0; padding: 2px 6px; font-size: 17px; font-weight: 750; line-height: 1.2; }
