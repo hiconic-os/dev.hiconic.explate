@@ -284,6 +284,19 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
 		return result;
 	}
 
+    private static boolean hiddenGlobalConversion(EntityType<?> descriptor) {
+        return descriptor == dev.hiconic.template.model.core.output.HtmlEsc.T
+                || descriptor == dev.hiconic.template.model.core.output.XmlEsc.T
+                || descriptor == dev.hiconic.template.model.core.output.JsonEsc.T
+                || descriptor == dev.hiconic.template.model.core.output.CssEsc.T
+                || descriptor == dev.hiconic.template.model.core.output.JavaStrEsc.T
+                || descriptor == dev.hiconic.template.model.core.output.JsStrEsc.T
+                || descriptor == dev.hiconic.template.model.core.output.UrlEsc.T
+                || descriptor == dev.hiconic.template.model.core.output.NoEsc.T
+                || descriptor == dev.hiconic.template.model.core.output.FormatDate.T
+                || descriptor == dev.hiconic.template.model.core.output.FormatNumber.T;
+    }
+
     private ExplateFunctions functions(ServiceRequestContext context, GetExplateFunctions request) {
         ExplateUseCaseDefinition definition = requireCase(request.getUseCaseId());
         var experts = definition.templateFactory().withRootType(definition.inputType()).registry();
@@ -291,7 +304,8 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         List<ExplateFunction> result = new ArrayList<>();
 
         for (EntityType<?> descriptor : experts.valueDescriptorTypes()) {
-			if (modern && (dev.hiconic.template.impl.StandardMemberFunctions.supersedesGlobal(descriptor)
+			if (modern && (hiddenGlobalConversion(descriptor)
+					|| dev.hiconic.template.impl.StandardMemberFunctions.supersedesGlobal(descriptor)
 					|| descriptor == dev.hiconic.template.model.core.vd.Assign.T
 					|| descriptor == Bind.T)) continue;
             if ((modern && descriptor == TernaryConditional.T) || (!modern && descriptor == If.T)) continue;
@@ -303,6 +317,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
                     .filter(type -> type.getTypeSignature().equals(binding.definition().getDescriptorType()))
                     .findFirst().orElse(null);
             if (descriptor != null && descriptor != If.T && (!modern || descriptor != TernaryConditional.T)
+                    && (!modern || !hiddenGlobalConversion(descriptor))
                     && (!modern || !dev.hiconic.template.impl.StandardMemberFunctions.supersedesGlobal(descriptor))
                     && (!modern || descriptor != dev.hiconic.template.model.core.vd.Assign.T)
                     && (!modern || descriptor != Bind.T))
