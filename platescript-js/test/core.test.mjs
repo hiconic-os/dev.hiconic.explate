@@ -74,6 +74,27 @@ test("modelled functions can be implemented in PlateScript itself", () => {
   assert.equal(evaluateTemplate("${greet(input.name)}", context).value, "Hello Ada");
 });
 
+test("one PlateScript body serves member calls and operator spelling", () => {
+  const context = { input: { name: "Ada" }, functions: [{ name: "decorate", receiverType: "string",
+    parameters: ["suffix"], operator: "+", source: 'input.receiver + input.suffix + "!"' }] };
+  assert.equal(evaluateTemplate("${input.name.decorate(\"?\")}", context).value, "Ada?!");
+  assert.equal(evaluateTemplate("${input.name + \"?\"}", context).value, "Ada?!");
+});
+
+test("a modeled index operator uses the same invocation shape", () => {
+  const context = { input: { person: { name: "Ada" } }, functions: [{ name: "read", receiverType: "demo.Person",
+    parameters: ["key"], operator: "[]", source: "input.receiver[input.key]" }] };
+  context.input.person.__plateType = "demo.Person";
+  assert.equal(evaluateTemplate('${input.person["name"]}', context).value, "Ada");
+});
+
+test("a source-defined instruction can emit from a silent template expression", () => {
+  const context = { input: { name: "Ada" }, functions: [{ name: "announce", parameters: ["value"],
+    source: "emit(input.value)" }] };
+  assert.equal(evaluateTemplate("Before %{announce(input.name)}after", context).value, "Before Adaafter");
+  assert.match(evaluateExpression(parseExpression('emit("x")').value, context).reasons[0].text, /output sink/);
+});
+
 test("evaluation can resume by segment budget", () => {
   const parsed = parseTemplate("A${input.name}B${input.name}C").value;
   const task = new PlateEvaluationTask(parsed, { input: { name: "!" } });

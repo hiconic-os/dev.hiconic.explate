@@ -6,10 +6,14 @@ export type PlateType = { signature: string; kind: "entity" | "enum" | "scalar" 
   properties?: Record<string, string>; constants?: readonly string[] };
 export interface PlateTypeCatalog { resolve(signature: string): PlateType | undefined }
 export type PlateFunction = { name: string; parameters: readonly string[]; resultType?: string; receiverType?: string;
+  /** Optional operator spelling for a member implementation; parsed with normal precedence. */
+  operator?: string;
   native?: (receiver: unknown, args: unknown[], context: PlateContext) => unknown;
   source?: string };
 export type PlateContext = { input: unknown; inputType?: string; types?: PlateTypeCatalog;
   functions?: readonly PlateFunction[]; values?: Record<string, unknown>;
+  /** Output sink available while evaluating a template or an instruction body. */
+  emit?: (value: unknown) => void;
   readProperty?: (value: unknown, name: string) => unknown;
   construct?: (signature: string, values: Record<string, unknown>) => unknown;
   projectTemporal?: (original: unknown, shifted: Date) => unknown;

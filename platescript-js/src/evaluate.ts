@@ -15,7 +15,34 @@ const property = (context: PlateContext, value: unknown, name: string, range: So
 };
 const enumName = (value: unknown) => (value as EnumValue | undefined)?.__plateEnum ? (value as EnumValue).constant : String(value);
 
+const receiverType = (value: unknown): string | undefined => {
+  if (typeof value === "string") return "string";
+  if (typeof value === "number") return "number";
+  if (typeof value === "boolean") return "boolean";
+  if (value instanceof Date) return "date";
+  const typed = value as { __plateType?: string; entityType?: () => { getTypeSignature?: () => string } } | null;
+  return typed?.__plateType ?? typed?.entityType?.()?.getTypeSignature?.();
+};
+
+function runFunction(definition: PlateFunction, receiver: unknown, args: unknown[], context: PlateContext,
+  locals: Record<string, unknown>, depth: number, range: SourceRange): unknown {
+  if (definition.native) return definition.native(receiver, args, context);
+  if (!definition.source) return failure("TypeError", `Function '${definition.name}' has no implementation`, range);
+  const parsed = parseExpression(definition.source);
+  if (parsed.reasons.length) return failure("ParseError", parsed.reasons[0].text, range);
+  const values = Object.fromEntries(definition.parameters.map((name, index) => [name, args[index]]));
+  const invocation = { receiver, ...values };
+  // The body may use the primitive spelling of its own operator without recursing.
+  const bodyContext = definition.operator ? { ...context, functions: list(context.functions).filter(item => item !== definition) } : context;
+  return evalNode(parsed.value!, bodyContext, { ...locals, ...values, self: receiver, input: invocation }, depth + 1);
+}
+
 function builtInCall(name: string, receiver: unknown, args: unknown[], context: PlateContext, range: SourceRange): unknown {
+  if (name === "emit" && receiver === undefined) {
+    if (!context.emit) return failure("EvaluationError", "emit() requires a template output sink", range);
+    context.emit(args[0]);
+    return null;
+  }
   if (name === "format" && receiver instanceof Date) {
     const pattern = args[0];
     if (pattern == null) return new Intl.DateTimeFormat(context.locale ?? "en", { timeZone: context.zone ?? "UTC", dateStyle: "medium" }).format(receiver);
@@ -55,8 +82,8 @@ function evalNode(node: Expression, context: PlateContext, locals: Record<string
   switch (node.kind) {
     case "literal": return node.value;
     case "name":
-      if (node.name === "input") return context.input;
       if (Object.hasOwn(locals, node.name)) return locals[node.name];
+      if (node.name === "input") return context.input;
       return failure("TypeError", `Unknown name '${node.name}'`, node.range);
     case "enum": {
       const type = node.typeName ? context.types?.resolve(node.typeName) : undefined;
@@ -69,12 +96,17 @@ function evalNode(node: Expression, context: PlateContext, locals: Record<string
     case "index": {
       const receiver = evalNode(node.receiver, context, locals, depth);
       const index = evalNode(node.index, context, locals, depth);
+      const operator = list(context.functions).find(item => item.operator === "[]" && item.receiverType === receiverType(receiver));
+      if (operator) return runFunction(operator, receiver, [index], context, locals, depth, node.range);
       if (receiver instanceof Map) return receiver.get(index);
       if (receiver == null) return failure("EvaluationError", "Cannot index null", node.range);
       return (receiver as Record<string, unknown>)[String(index)];
     }
     case "unary": {
       const operand = evalNode(node.operand, context, locals, depth);
+      const operator = list(context.functions).find(item => item.operator === node.operator && item.parameters.length === 0
+        && item.receiverType === receiverType(operand));
+      if (operator) return runFunction(operator, operand, [], context, locals, depth, node.range);
       return node.operator === "!" ? !operand : node.operator === "+" ? Number(operand) : -Number(operand);
     }
     case "binary": {
@@ -82,6 +114,9 @@ function evalNode(node: Expression, context: PlateContext, locals: Record<string
       if (node.operator === "&&") return left && evalNode(node.right, context, locals, depth);
       if (node.operator === "||") return left || evalNode(node.right, context, locals, depth);
       const right = evalNode(node.right, context, locals, depth);
+      const operator = list(context.functions).find(item => item.operator === node.operator && item.parameters.length === 1
+        && item.receiverType === receiverType(left));
+      if (operator) return runFunction(operator, left, [right], context, locals, depth, node.range);
       if ((right as TimeSpan | null)?.__plateTimeSpan && (node.operator === "+" || node.operator === "-"))
         return shiftedDate(left, right as TimeSpan, node.operator === "-", context, node.range);
       switch (node.operator) {
@@ -117,15 +152,9 @@ function evalNode(node: Expression, context: PlateContext, locals: Record<string
     case "call": {
       const receiver = node.receiver ? evalNode(node.receiver, context, locals, depth) : undefined;
       const args = node.args.map(item => evalNode(item, context, locals, depth));
-      const functionDef = list(context.functions).find(item => item.name === node.name && Boolean(item.receiverType) === Boolean(node.receiver));
-      if (functionDef?.native) return functionDef.native(receiver, args, context);
-      if (functionDef?.source) {
-        const parsed = parseExpression(functionDef.source);
-        if (parsed.reasons.length) return failure("ParseError", parsed.reasons[0].text, node.range);
-        const scoped = { ...locals, ...Object.fromEntries(functionDef.parameters.map((name, index) => [name, args[index]])),
-          ...(node.receiver ? { self: receiver } : {}) };
-        return evalNode(parsed.value!, context, scoped, depth + 1);
-      }
+      const functionDef = list(context.functions).find(item => item.name === node.name &&
+        (node.receiver ? item.receiverType === receiverType(receiver) : !item.receiverType));
+      if (functionDef) return runFunction(functionDef, receiver, args, context, locals, depth, node.range);
       return builtInCall(node.name, receiver, args, context, node.range);
     }
   }
@@ -162,7 +191,11 @@ export class PlateEvaluationTask {
     while (this.at < this.template.segments.length && remaining-- > 0) {
       const segment = this.template.segments[this.at++];
       if (segment.kind === "text") { this.output += segment.text; continue; }
-      const value = evaluateExpression(segment.expression, this.context);
+      const scopedContext = { ...this.context, emit: (item: unknown) => {
+        const rendered = renderValue(item);
+        this.output += this.mode === "html" ? escapeHtml(rendered) : rendered;
+      } };
+      const value = evaluateExpression(segment.expression, scopedContext);
       if (value.reasons.length) { this.reasons.push(...value.reasons); continue; }
       if (segment.kind === "output") {
         const rendered = renderValue(value.value);

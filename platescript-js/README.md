@@ -12,6 +12,18 @@ else console.log(result.value);
 
 The parser and evaluator expose `PlateParseTask` and `PlateEvaluationTask`. Call `step(budget)` repeatedly to process large templates in browser computation slices. Source ranges use UTF-16 offsets, matching browser editors. The parser accepts property paths, calls, typed literals, operators, and conditionals. It reports unsupported structural instructions as parse reasons.
 
+Functions can use PlateScript source instead of a native TypeScript callback. The same body shape is used by Java's `registerPlateScriptFunction`, `registerPlateScriptInstruction`, and source-backed member registrations: `input` is the modeled invocation, including its `receiver` and named arguments. A member may also bind an operator. For example:
+
+```ts
+const functions = [{
+  name: "decorate", receiverType: "string", parameters: ["suffix"], operator: "+",
+  source: 'input.receiver + input.suffix + "!"'
+}];
+evaluateTemplate('${input.name.decorate("?")}', { input: { name: "Ada" }, functions });
+```
+
+Source-defined output actions can call `emit(value)` from a silent `%{...}` expression. Structural `%(...)` instructions and their blocks are not yet handled by this TypeScript parser.
+
 `evaluateTemplate(..., "html")` escapes expression output. `evaluateHtmlDom` instead evaluates text nodes and attributes on a cloned DOM tree. The included demo evaluates an actual hiconic.js `Resource` model instance and builds to static files with `npm run demo:build`.
 
 Current scope is an expression and interpolation core. PlateScript declarations, template instructions, and structural HTML/WYSIWYG loops are still to be ported before it can replace the Java evaluator. The demo intentionally exposes only the supported subset.
