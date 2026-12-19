@@ -8,6 +8,14 @@ const failure = (type: PlateReason["type"], text: string, range: SourceRange): n
   throw new PlateFailure({ type, text, range });
 };
 const list = (value: readonly PlateFunction[] | undefined) => value ?? [];
+const sourceCache = new WeakMap<PlateFunction, { source: string; parsed: PlateResult<Expression> }>();
+const bodyOf = (definition: PlateFunction): PlateResult<Expression> => {
+  const cached = sourceCache.get(definition);
+  if (cached && cached.source === definition.source) return cached.parsed;
+  const parsed = parseExpression(definition.source!);
+  sourceCache.set(definition, { source: definition.source!, parsed });
+  return parsed;
+};
 const property = (context: PlateContext, value: unknown, name: string, range: SourceRange): unknown => {
   if (value == null) return failure("EvaluationError", `Cannot read '${name}' from null`, range);
   if (context.readProperty) return context.readProperty(value, name);
@@ -28,7 +36,7 @@ function runFunction(definition: PlateFunction, receiver: unknown, args: unknown
   locals: Record<string, unknown>, depth: number, range: SourceRange): unknown {
   if (definition.native) return definition.native(receiver, args, context);
   if (!definition.source) return failure("TypeError", `Function '${definition.name}' has no implementation`, range);
-  const parsed = parseExpression(definition.source);
+  const parsed = bodyOf(definition);
   if (parsed.reasons.length) return failure("ParseError", parsed.reasons[0].text, range);
   const values = Object.fromEntries(definition.parameters.map((name, index) => [name, args[index]]));
   const invocation = { receiver, ...values };

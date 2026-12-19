@@ -81,6 +81,13 @@ test("one PlateScript body serves member calls and operator spelling", () => {
   assert.equal(evaluateTemplate("${input.name + \"?\"}", context).value, "Ada?!");
 });
 
+test("the Java and TypeScript member fixture use the same source and input shape", () => {
+  const person = { __plateType: "demo.Person", name: "Ada" };
+  const functions = [{ name: "name", receiverType: "demo.Person", parameters: [],
+    source: '"person:" + input.receiver.name' }];
+  assert.equal(evaluateTemplate("${input.name()}", { input: person, functions }).value, "person:Ada");
+});
+
 test("a modeled index operator uses the same invocation shape", () => {
   const context = { input: { person: { name: "Ada" } }, functions: [{ name: "read", receiverType: "demo.Person",
     parameters: ["key"], operator: "[]", source: "input.receiver[input.key]" }] };
