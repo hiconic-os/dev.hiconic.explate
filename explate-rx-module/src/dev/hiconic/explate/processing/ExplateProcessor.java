@@ -271,7 +271,9 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
 		result.setResultType(resultType == null ? memberPattern(definition.getResultType()) : resultType.getTypeSignature());
 		result.setOperatorSymbol(definition.getOperator());
 		result.setDescription(definition.getDescription());
-		result.setCategory("member"); result.setCategories(List.of("member"));
+		List<String> categories = memberCategories(definition);
+		result.setCategory(categories.getFirst());
+		result.setCategories(categories);
 		result.setAliases(List.of()); result.setPositionalArguments(definition.getParameters().stream().map(p -> p.getName()).toList());
 		result.setArguments(definition.getParameters().stream().map(parameter -> {
 			ExplateProperty argument = ExplateProperty.T.create(); argument.setName(parameter.getName());
@@ -282,6 +284,29 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
 		String arguments = definition.getParameters().stream().map(p -> "<" + p.getName() + ">").collect(Collectors.joining(", "));
 		result.setExampleSyntax("<receiver>." + definition.getName() + "(" + arguments + ")");
 		return result;
+	}
+
+	private static List<String> memberCategories(dev.hiconic.template.model.core.MemberFunctionDefinition definition) {
+		String id = definition.getFunctionId();
+		String name = definition.getName();
+		java.util.LinkedHashSet<String> categories = new java.util.LinkedHashSet<>();
+		if (id != null && (id.startsWith("date.") || id.startsWith("temporal."))) {
+			categories.add("dateTime");
+			if ("format".equals(name)) categories.add("formatting");
+		} else if (id != null && id.startsWith("string.")) {
+			categories.add(name != null && name.endsWith("Esc") ? "escaping" : "textOperations");
+		} else if (id != null && id.startsWith("number.")) {
+			categories.add("format".equals(name) ? "formatting" : "arithmetic");
+		} else if (id != null && (id.startsWith("list.") || id.startsWith("set.") || id.startsWith("map."))) {
+			categories.add("collections");
+			categories.add(definition.getWritesReceiver() ? "collectionEdit" : "collectionRead");
+		} else if (id != null && id.startsWith("resource.")) {
+			categories.add("resources");
+		} else {
+			categories.add("other");
+		}
+		if (definition.getOperator() != null) categories.add("operators");
+		return List.copyOf(categories);
 	}
 
     private static boolean hiddenGlobalConversion(EntityType<?> descriptor) {

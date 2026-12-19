@@ -577,13 +577,19 @@ export function App() {
     if (/add|remove|clear|list|set|map|filter|sort|size/.test(name)) return "collections";
     return "other";
   };
-  const categories = ["control", "arithmetic", "collections", "logic", "loops", "conditions", "comparisons", "output", "escaping", "template", "other", "operators", "unaryOperators", "binaryOperators", "ternaryOperators"];
+  const categories = ["control", "dateTime", "arithmetic", "textOperations", "formatting", "escaping", "collections", "collectionRead", "collectionEdit", "resources", "logic", "loops", "conditions", "comparisons", "output", "template", "operators", "unaryOperators", "binaryOperators", "ternaryOperators", "other"];
   const functionCategories = (item: ExplateFunction) => {
     const modeled = list<string>(item.categories);
     return modeled.length ? modeled : [functionCategory(item)];
   };
-  const availableCategories = createMemo(() => categories.filter(category =>
-    catalogFunctions().some(item => functionCategories(item).includes(category))));
+  const availableCategories = createMemo(() => {
+    const rank = (category: string) => {
+      const position = categories.indexOf(category);
+      return position < 0 ? categories.length : position;
+    };
+    return [...new Set(catalogFunctions().flatMap(functionCategories))]
+      .sort((left, right) => rank(left) - rank(right) || left.localeCompare(right));
+  });
   const filteredFunctions = createMemo(() => visibleFunctions().filter(item =>
     functionCategoryFilter() === "all" || functionCategories(item).includes(functionCategoryFilter())));
   const filteredModelTypes = createMemo(() => modelTypes().filter(item =>
