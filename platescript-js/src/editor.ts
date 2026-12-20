@@ -1,6 +1,19 @@
-import { parseExpression, type Expression, type PlateReason } from "./index.js";
+import { parseExpression, type Expression, type PlateReason, type SyntaxSpan } from "./index.js";
 
 export type EditorExpression = { expression?: Expression; reasons: PlateReason[]; cursor: number; synthetic: boolean };
+
+/** Parse a template instruction header with the same expression grammar used by the language. */
+export function parseEditorInstruction(source: string, offset = 0): { expression?: Expression; nameRange?: {from: number; to: number} } {
+  const start = source.search(/\S/);
+  if (start < 0) return {};
+  const name = /^[A-Za-z_][\w-]*/.exec(source.slice(start))?.[0];
+  if (!name) return {};
+  const nameRange = { from: offset + start, to: offset + start + name.length };
+  const code = source.trimEnd();
+  const candidate = /^(?:foreach|if|while|repeat|switch)$/.test(name) && code.endsWith(")")
+    ? `${code} {}` : code.trim() === name ? `${code}()` : code;
+  return { expression: parseExpression(candidate, offset).value, nameRange };
+}
 
 /** Parse the text up to the caret. Missing closing delimiters are supplied only in this throwaway parse. */
 export function parseEditorExpression(source: string, offset = 0): EditorExpression {
@@ -49,6 +62,17 @@ export function expressionChildren(node: Expression): Expression[] {
     case "typed": return [...node.positional, ...Object.values(node.named)];
     default: return [];
   }
+}
+
+/** Positions consumed by editor features. All nested spans come from parser tokens. */
+export function syntaxIndex(root: Expression): SyntaxSpan[] {
+  const spans: SyntaxSpan[] = [];
+  const visit = (node: Expression) => {
+    spans.push(...node.syntax ?? []);
+    for (const child of expressionChildren(node)) visit(child);
+  };
+  visit(root);
+  return spans.sort((a, b) => a.range.from - b.range.from || a.range.to - b.range.to);
 }
 
 export function smallestExpressionAt(root: Expression, position: number): Expression | undefined {

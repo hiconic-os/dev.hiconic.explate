@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { HiconicTypeCatalog, PlateParseTask, PlateEvaluationTask, evaluateExpression, evaluateTemplate, evaluateTemplateAsync, parseExpression,
-  parseTemplate, parseEditorExpression, smallestExpressionAt, validateExpression } from "../build/index.js";
+  parseTemplate, parseEditorExpression, parseEditorInstruction, smallestExpressionAt, syntaxIndex, validateExpression } from "../build/index.js";
 import { Resource } from "@dev.hiconic/gm_gm-core-api";
 import { parseForeachInstruction } from "../build/foreachSyntax.js";
 
@@ -34,6 +34,28 @@ test("editor parsing preserves receiver structure while the caret expression is 
   assert.equal(selected.kind, "property");
   assert.equal(selected.name, "for");
   assert.equal(selected.receiver.kind, "binary");
+});
+
+test("parser syntax positions distinguish code from identical text inside strings", () => {
+  const source = 'foreach (const line of input.lines) { line.product + "line.product + foreach"; }';
+  const parsed = parseExpression(source);
+  assert.deepEqual(parsed.reasons, []);
+  const spans = syntaxIndex(parsed.value).map(span => ({ role: span.role,
+    text: source.slice(span.range.from, span.range.to) }));
+  assert.ok(spans.some(span => span.role === "keyword" && span.text === "foreach"));
+  assert.ok(spans.some(span => span.role === "declaration" && span.text === "line"));
+  assert.ok(spans.some(span => span.role === "property" && span.text === "product"));
+  assert.equal(spans.filter(span => span.role === "operator" && span.text === "+").length, 1);
+  assert.ok(spans.some(span => span.role === "string" && span.text === '"line.product + foreach"'));
+});
+
+test("template instruction headers expose their modeled name and expression positions", () => {
+  const source = "foreach (const line of input.lines)";
+  const parsed = parseEditorInstruction(source, 12);
+  assert.equal(parsed.expression?.kind, "forEach");
+  assert.deepEqual(parsed.nameRange, { from: 12, to: 19 });
+  const spans = syntaxIndex(parsed.expression).filter(span => span.range.to <= source.length + 12);
+  assert.ok(spans.some(span => span.role === "declaration" && source.slice(span.range.from - 12, span.range.to - 12) === "line"));
 });
 
 test("native evaluation escapes HTML and preserves plain text", () => {

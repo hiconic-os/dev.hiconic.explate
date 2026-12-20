@@ -237,6 +237,8 @@ aside p { line-height: 1.65; color: #a4b5c8; }
 .highlighted-code .code-keyword { color: var(--cm-keyword); font-weight: 600; }
 .highlighted-code .code-path { color: var(--cm-output); }
 .highlighted-code .code-call { color: var(--cm-instruction); font-weight: 600; }
+.highlighted-code .code-type { color: var(--cm-tag); font-weight: 600; }
+.highlighted-code .code-enum,.highlighted-code .code-argument { color: var(--cm-attribute); }
 .highlighted-code .code-operator { color: var(--cm-bracket); }
 .expression button { display: inline-flex; align-items: center; gap: 6px; }
 .property-table-wrap { max-width: 100%; overflow: auto; border: 1px solid #2b394b; border-radius: 8px; scrollbar-width: thin; }
@@ -290,7 +292,7 @@ aside p { line-height: 1.65; color: #a4b5c8; }
 .guide pre { padding: 12px 15px; background: #111f2c; border: 1px solid var(--border); border-radius: 6px; white-space: pre-wrap; }
 .cm-path-link { border: 1px solid var(--border); padding: 6px 9px; color: #d3ecf2; background: #20394c; border-radius: 5px; font: 13px "JetBrains Mono Variable", monospace; cursor: pointer; }
 .cm-diagnosticText { font-size: 13px; }
-.source-editor .cm-lintRange-error { text-decoration: underline wavy #ef7888 1.5px; text-underline-offset: 3px; }
+.source-editor .cm-lintRange-error { text-decoration: underline wavy #ef7888 1px; text-underline-offset: 3px; }
 .source-editor .cm-template-output { color: #9de2cf; }
 .source-editor .cm-template-instruction { color: #e6c382; }
 .source-editor .cm-template-comment { color: #8296a7; }
@@ -399,7 +401,7 @@ header nav button { gap: 6px; padding: 8px 9px; }
 .example-input pre { max-height: 300px; overflow: auto; }
 .source-editor.mod-link .cm-path-link-inline:hover,
 .source-editor.mod-link .cm-type-link-inline:hover,
-.source-editor.mod-link .cm-function-link-inline:hover { text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 3px; cursor: pointer; }
+.source-editor.mod-link .cm-function-link-inline:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer; }
 .source-editor .cm-selectionBackground, .source-editor .cm-content ::selection { background: var(--cm-selection) !important; }
 .source-editor .cm-tooltip { background: #1b2b39; color: #edf5f5; border: 1px solid #5b7786; box-shadow: 0 12px 30px #0008; border-radius: 7px; overflow: hidden; }
 .source-editor .cm-tooltip-autocomplete > ul > li { color: #dceaf0; padding: 5px 10px; }

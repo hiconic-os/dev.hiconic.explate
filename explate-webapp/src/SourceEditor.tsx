@@ -10,68 +10,55 @@ import { indentLess } from "@codemirror/commands";
 import { setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import type { ExplateFunction, ExplateProperty, ExplateType } from "@dev.hiconic/explate_explate-api-model";
 import type { ExplateDiagnostic } from "./api";
-import { functionReferences, templateRanges, unquoted } from "./templateSyntax";
+import { templateRanges } from "./templateSyntax";
 import { completionAt, linksIn } from "./templateNavigation";
 import { EditorParserClient, type ParsedRange } from "./editorParserClient";
+import { syntaxIndex } from "@dev.hiconic/platescript";
 
-function templateDecorations(view: EditorView, dialect: "classic" | "modern", functions: ExplateFunction[]): DecorationSet {
+function templateDecorations(view: EditorView, dialect: "classic" | "modern"): DecorationSet {
   const source = view.state.doc.toString();
   const marks: Range<Decoration>[] = [];
   for (const range of templateRanges(source)) {
     const className = range.kind === "output" ? "cm-template-output" : "cm-template-instruction";
-    if (dialect === "modern" && range.opening !== "%(") {
+    if (dialect === "modern") {
       marks.push(Decoration.mark({ class: className }).range(range.from - 2, range.from));
       if (range.to < source.length) marks.push(Decoration.mark({ class: className }).range(range.to, range.to + 1));
-      const code = unquoted(source.slice(range.from, range.to));
-      for (const pipe of code.matchAll(/\|(?!\|)/g)) {
-        const from = range.from + (pipe.index ?? 0);
-        marks.push(Decoration.mark({ class: "cm-modern-pipe" }).range(from, from + 1));
-      }
-      for (const name of code.matchAll(/\b([A-Za-z_]\w*)\s*:/g)) {
-        const from = range.from + (name.index ?? 0);
-        marks.push(Decoration.mark({ class: "cm-modern-named" }).range(from, from + name[1].length));
-      }
-      for (const keyword of code.matchAll(/\b(?:let|const|foreach|for|of|while|repeat|if|else|switch|case|default|true|false|null)\b/g)) {
-        const from = range.from + (keyword.index ?? 0);
-        marks.push(Decoration.mark({ class: "cm-modern-keyword" }).range(from, from + keyword[0].length));
-      }
-      for (const operator of code.matchAll(/&&|\|\||==|!=|<=|>=|[+*/<>!?=:-]/g)) {
-        const from = range.from + (operator.index ?? 0);
-        marks.push(Decoration.mark({ class: "cm-modern-operator" }).range(from, from + operator[0].length));
-      }
-      for (const number of code.matchAll(/\b\d+(?:\.\d+)?\b/g)) {
-        const from = range.from + (number.index ?? 0);
-        marks.push(Decoration.mark({ class: "cm-modern-number" }).range(from, from + number[0].length));
-      }
     } else marks.push(Decoration.mark({ class: className }).range(range.from - 2, Math.min(source.length, range.to + 1)));
   }
-  if (dialect === "modern") for (const reference of functionReferences(source, functions, dialect))
-    marks.push(Decoration.mark({ class: "cm-modern-call" }).range(reference.from, reference.to));
   for (const comment of source.matchAll(/#\{[^}]*\}/g))
     marks.push(Decoration.mark({ class: "cm-template-comment" })
       .range(comment.index ?? 0, (comment.index ?? 0) + comment[0].length));
   return Decoration.set(marks, true);
 }
 
-function templateHighlight(dialect: () => "classic" | "modern", functions: () => ExplateFunction[]) {
+function templateHighlight(dialect: () => "classic" | "modern") {
   return ViewPlugin.fromClass(class {
     decorations;
-    constructor(view: EditorView) { this.decorations = templateDecorations(view, dialect(), functions()); }
+    constructor(view: EditorView) { this.decorations = templateDecorations(view, dialect()); }
     update(update: import("@codemirror/view").ViewUpdate) {
       if (update.docChanged || update.transactions.some(transaction => transaction.effects.some(effect => effect.is(refreshLinks))))
-        this.decorations = templateDecorations(update.view, dialect(), functions());
+        this.decorations = templateDecorations(update.view, dialect());
     }
   }, { decorations: plugin => plugin.decorations });
 }
 
 function linkDecorations(view: EditorView, functions: ExplateFunction[], types: ExplateType[], external: Record<string, string> = {}, dialect: "classic" | "modern" = "classic", rootType?: string, parsed?: ParsedRange[]): DecorationSet {
   const source = view.state.doc.toString();
-  const decorations: Range<Decoration>[] = linksIn(source, functions, external, dialect, types, rootType, parsed).map(link => Decoration.mark({
+  const decorations: Range<Decoration>[] = [];
+  if (dialect === "modern" && parsed) for (const range of parsed)
+    for (const span of syntaxIndex(range.expression))
+      if (span.range.from >= range.from && span.range.to <= range.to && span.range.to > span.range.from)
+        decorations.push(Decoration.mark({ class: `cm-plate-${range.instructionName?.from === span.range.from && range.instructionName?.to === span.range.to ? "instruction" : span.role}` }).range(span.range.from, span.range.to));
+  const links = linksIn(source, functions, external, dialect, types, rootType, parsed);
+  if (dialect === "modern") for (const link of links)
+    if (link.functionKind === "instruction")
+      decorations.push(Decoration.mark({ class: "cm-plate-instruction" }).range(link.from, link.to));
+  decorations.push(...links.map(link => Decoration.mark({
     class: link.path ? "cm-path-link-inline" : link.typeSignature ? "cm-type-link-inline" : "cm-function-link-inline",
     attributes: link.declarationFrom !== undefined ? { "data-declaration": String(link.declarationFrom) } : link.path ? { "data-path": link.path } : link.typeSignature ? { "data-type": link.typeSignature } : { "data-function": link.signature ?? "",
       "data-member-receiver": link.memberReceiverPath ?? "",
       "data-function-name": link.functionName ?? "", "data-function-kind": link.functionKind ?? "" }
-  }).range(link.from, link.to));
+  }).range(link.from, link.to)));
   return Decoration.set(decorations, true);
 }
 
@@ -101,7 +88,7 @@ function linkHighlight(functions: () => ExplateFunction[], types: () => ExplateT
       const generation = ++this.generation;
       clearTimeout(this.timer);
       this.parser.cancel();
-      if (dialect() !== "modern" || !rootType()) {
+      if (dialect() !== "modern") {
         this.decorations = linkDecorations(view, functions(), types(), bindings(), dialect(), rootType());
         return;
       }
@@ -147,17 +134,19 @@ const editorTheme = EditorView.theme({
   ".cm-template-output": { color: "var(--cm-output)", fontWeight: "600" },
   ".cm-template-comment": { color: "var(--cm-comment)", fontStyle: "italic" },
   ".cm-template-instruction": { color: "var(--cm-instruction)", fontWeight: "600" },
-  ".cm-modern-call": { color: "var(--cm-instruction)", fontWeight: "600" },
-  ".cm-modern-pipe": { color: "var(--cm-keyword)", fontWeight: "700" },
-  ".cm-modern-named": { color: "var(--cm-attribute)" },
-  ".cm-modern-keyword": { color: "var(--cm-keyword)", fontWeight: "600" },
-  ".cm-modern-operator": { color: "var(--cm-keyword)" },
-  ".cm-modern-number": { color: "var(--cm-string)" }
+  ".cm-plate-keyword, .cm-plate-boolean, .cm-plate-null": { color: "var(--cm-keyword)", fontWeight: "600" },
+  ".cm-plate-declaration, .cm-plate-variable, .cm-plate-property": { color: "var(--cm-output)" },
+  ".cm-plate-function, .cm-plate-member": { color: "var(--cm-instruction)", fontWeight: "600" },
+  ".cm-plate-instruction": { color: "var(--cm-instruction)", fontWeight: "700" },
+  ".cm-plate-operator": { color: "var(--cm-keyword)" },
+  ".cm-plate-type": { color: "var(--cm-tag)", fontWeight: "600" },
+  ".cm-plate-enum, .cm-plate-argument, .cm-plate-number": { color: "var(--cm-attribute)" },
+  ".cm-plate-string": { color: "var(--cm-string)" }
 });
 
 const list = <T,>(value: Iterable<T> | null | undefined): T[] => value ? Array.from(value) : [];
 
-function locateError(doc: string, message: string): Diagnostic[] {
+function locateError(doc: string, message: string, dialect: "classic" | "modern"): Diagnostic[] {
   if (!message) return [];
   const lineColumn = message.match(/\bline\s+(\d+)(?:[, ]+column\s+(\d+))?/i);
   if (lineColumn) {
@@ -169,7 +158,7 @@ function locateError(doc: string, message: string): Diagnostic[] {
       return [{ from, to: Math.min(doc.length, from + 1), severity: "error", message }];
     }
   }
-  const pattern = message.match(/(?:Malformed pattern|Invalid pattern)\s+["']([^"']+)["']/i)?.[1];
+  const pattern = dialect === "classic" ? message.match(/(?:Malformed pattern|Invalid pattern)\s+["']([^"']+)["']/i)?.[1] : undefined;
   if (pattern) {
     const from = doc.indexOf(pattern);
     if (from >= 0) return [{ from, to: from + pattern.length, severity: "error", message }];
@@ -216,7 +205,7 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
     view = new EditorView({
       doc: props.value,
       parent: host,
-      extensions: [basicSetup, html(), syntaxHighlighting(colors), templateHighlight(() => props.dialect ?? "classic", () => list(props.functions)),
+      extensions: [basicSetup, html(), syntaxHighlighting(colors), templateHighlight(() => props.dialect ?? "classic"),
         linkHighlight(() => list(props.functions), () => list(props.modelTypes), () => props.bindings ?? {}, () => props.dialect ?? "classic", () => props.rootType), editorTheme,
         autocompletion({ override: [completions] }), keymap.of([
           { key: "Tab", run: view => acceptCompletion(view) || insertSpaces(view) },
@@ -251,7 +240,8 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
                     const property = list<ExplateProperty>(type?.properties).find(item => item.name === part);
                     type = property ? await props.resolveType!(property.typeSignature) : undefined;
                   }
-                  signature = list<ExplateFunction>(type?.memberFunctions).find(item => item.name === functionLink?.dataset.functionName)?.typeSignature;
+                  signature = list<ExplateFunction>(type?.memberFunctions).find(item =>
+                    item.name === functionLink?.dataset.functionName || item.operatorSymbol === functionLink?.dataset.functionName)?.typeSignature;
                   if (signature) props.onFunctionJump?.(signature, functionLink?.dataset.functionName, "member");
                 })();
               } else if (signature) props.onFunctionJump?.(signature, functionLink?.dataset.functionName, functionLink?.dataset.functionKind);
@@ -286,7 +276,7 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
       to: Math.min(source.length, Math.max(item.from + 1, item.to)),
       severity: "error" as const, message: item.message
     }));
-    if (view) view.dispatch(setDiagnostics(view.state, server.length ? server : locateError(source, message)));
+    if (view) view.dispatch(setDiagnostics(view.state, server.length ? server : locateError(source, message, props.dialect ?? "classic")));
   });
 
   onCleanup(() => { completionParser.cancel(); window.removeEventListener("keydown", modifierDown); window.removeEventListener("keyup", modifierUp); view?.destroy(); });

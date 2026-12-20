@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { build } from "esbuild";
 import { functionReferences, templateRanges } from "../src/templateSyntax.ts";
+import { parseEditorInstruction } from "../../platescript-js/build/index.js";
 
 const navigationBundle = await build({ entryPoints: [new URL("../src/templateNavigation.ts", import.meta.url).pathname],
   bundle: true, format: "esm", platform: "node", write: false });
@@ -33,6 +34,14 @@ test("highlighted examples retain copyable source text", () => {
   assert.equal(tokens.map(token => token.text).join(""), source);
   for (const kind of ["tag", "marker", "call", "path", "string", "comment"])
     assert.equal(tokens.some(token => token.kind === kind), true, kind);
+});
+
+test("highlighted PlateScript strings do not acquire keyword or operator colors", () => {
+  const source = '<p>${"if + input.name" + input.name}</p>';
+  const tokens = code.highlightCode(source);
+  assert.equal(tokens.map(token => token.text).join(""), source);
+  assert.ok(tokens.some(token => token.text === '"if + input.name"' && token.kind === "string"));
+  assert.ok(tokens.some(token => token.text === "+" && token.kind === "operator"));
 });
 
 const functions = [
@@ -131,6 +140,28 @@ test("modern AST navigation follows computed receivers and scoped foreach variab
   const loopPrefix = '%{ foreach (const line of input.lines) { emit(line.';
   const loopCompletion = await navigation.completionAt(loopPrefix, loopPrefix.length, "Order", types, functions, undefined, {}, "modern");
   assert.equal(loopCompletion?.options.find(item => item.label === "product")?.type, "property");
+});
+
+test("parsed template instruction links its own model and nested input path", () => {
+  const source = '%(foreach (const line of input.lines))';
+  const range = templateRanges(source)[0];
+  const parsed = parseEditorInstruction(source.slice(range.from, range.to), range.from);
+  const links = navigation.linksIn(source, functions, {}, "modern", [
+    { signature: "Order", properties: [{ name: "lines", typeSignature: "list<OrderLine>" }] }
+  ], "Order", [{ from: range.from, to: range.to, expression: parsed.expression,
+    instructionName: parsed.nameRange }]);
+  assert.equal(links.find(item => item.from === source.indexOf("foreach"))?.signature, "instruction.ForEach");
+  assert.equal(links.find(item => item.from === source.indexOf("lines"))?.path, "input.lines");
+});
+
+test("member functions stay out of global completion", async () => {
+  const source = '${fo';
+  const completion = await navigation.completionAt(source, source.length, "Order", [], [
+    { name: "format", kind: "member", typeSignature: "member.Format" },
+    { name: "foreach", kind: "function", typeSignature: "function.Foreach" }
+  ], undefined, {}, "modern");
+  assert.ok(completion?.options.some(item => item.label === "foreach"));
+  assert.equal(completion?.options.some(item => item.label === "format"), false);
 });
 
 test("links nested functions and block instructions at their exact source positions", () => {

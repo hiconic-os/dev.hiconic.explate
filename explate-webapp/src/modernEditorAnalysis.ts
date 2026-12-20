@@ -43,7 +43,7 @@ class Semantics {
     return values<ExplateFunction>(this.type(signature)?.memberFunctions).find(member => member.name === name);
   }
   function(name: string): ExplateFunction | undefined {
-    return this.functions.find(item => item.kind !== "instruction" &&
+    return this.functions.find(item => (item.kind === "function" || item.kind === "declaration") &&
       (item.name === name || values<string>(item.aliases).includes(name)));
   }
   pathType(path: string | undefined): string | undefined {
@@ -102,22 +102,17 @@ class Semantics {
   }
   binding(node: Extract<Expression, {kind: "bind"}>, scope: Scope): SymbolInfo {
     const value = this.infer(node.value, scope);
-    const keyword = node.mutable ? "let" : "const";
-    const at = this.source.indexOf(node.name, node.range.from + keyword.length);
+    const at = this.position(node, "declaration")?.from ?? -1;
     return { signature: node.typeName ?? value.signature, path: value.path,
       declarationFrom: at >= 0 && at < node.value.range.from ? at : node.range.from };
   }
   loopBinding(node: Extract<Expression, {kind: "forEach"}>, scope: Scope): SymbolInfo {
     const source = this.infer(node.source, scope);
-    const header = this.source.slice(node.range.from, node.source.range.from);
-    const at = header.indexOf(node.name, "foreach".length);
+    const at = this.position(node, "declaration")?.from ?? -1;
     return { signature: part(source.signature ?? ""), path: source.path,
-      declarationFrom: at < 0 ? node.range.from : node.range.from + at };
+      declarationFrom: at < 0 ? node.range.from : at };
   }
-  token(from: number, to: number, text: string): number {
-    const at = this.source.indexOf(text, from);
-    return at >= 0 && at + text.length <= to ? at : -1;
-  }
+  position(node: Expression, role: string) { return node.syntax?.find(span => span.role === role)?.range; }
   link(node: Expression, scope: Scope, links: TemplateLink[], expected?: string): void {
     const add = (from: number, to: number, value: Omit<TemplateLink, "from" | "to">) => {
       if (from >= 0 && to > from) links.push({ from, to, ...value });
@@ -136,8 +131,9 @@ class Semantics {
       case "bind": {
         const keyword = node.mutable ? "let" : "const";
         const form = this.function(keyword);
-        if (form && this.source.slice(node.range.from, node.range.from + keyword.length) === keyword)
-          add(node.range.from, node.range.from + keyword.length,
+        const range = this.position(node, "keyword");
+        if (form && range)
+          add(range.from, range.to,
             { signature: form.typeSignature, functionName: form.name, functionKind: "function" });
         this.link(node.value, scope, links);
         return;
@@ -152,11 +148,12 @@ class Semantics {
       case "property": {
         this.link(node.receiver, scope, links);
         const receiver = this.infer(node.receiver, scope);
-        const from = node.range.to - node.name.length;
-        if (receiver.path) add(from, node.range.to, { path: `${receiver.path}.${node.name}` });
+        const range = this.position(node, "property");
+        if (!range) return;
+        if (receiver.path) add(range.from, range.to, { path: `${receiver.path}.${node.name}` });
         else {
           const property = this.property(receiver.signature, node.name);
-          if (property) add(from, node.range.to, { typeSignature: property.typeSignature });
+          if (property) add(range.from, range.to, { typeSignature: property.typeSignature });
         }
         return;
       }
@@ -164,19 +161,21 @@ class Semantics {
         if (node.receiver) this.link(node.receiver, scope, links);
         const receiver = node.receiver ? this.infer(node.receiver, scope) : undefined;
         const definition = receiver ? this.member(receiver.signature, node.name) : this.function(node.name);
-        const from = node.receiver ? this.token(node.receiver.range.to, node.range.to, node.name) : node.range.from;
-        if (definition) add(from, from + node.name.length,
+        const range = this.position(node, node.receiver ? "member" : "function");
+        if (!range) return;
+        if (definition) add(range.from, range.to,
           { signature: definition.typeSignature, functionName: definition.name, functionKind: receiver ? "member" : "function" });
-        else if (receiver?.path) add(from, from + node.name.length,
+        else if (receiver?.path) add(range.from, range.to,
           { memberReceiverPath: receiver.path, functionName: node.name, functionKind: "member" });
         else if (scope.get(node.name)?.declarationFrom !== undefined)
-          add(from, from + node.name.length, { declarationFrom: scope.get(node.name)!.declarationFrom });
+          add(range.from, range.to, { declarationFrom: scope.get(node.name)!.declarationFrom });
         for (const argument of node.args) this.link(argument, scope, links);
         return;
       }
       case "typed": {
         const type = this.type(node.typeName);
-        if (type) add(node.range.from, node.range.from + node.typeName.length, { typeSignature: type.signature });
+        const range = this.position(node, "type");
+        if (type && range) add(range.from, range.to, { typeSignature: type.signature });
         const enumTypes = values<ExplateProperty>(type?.properties).map(property => this.type(property.typeSignature))
           .filter((candidate): candidate is ExplateType => candidate?.kind === "enum");
         const uniqueEnum = enumTypes.length === 1 ? enumTypes[0].signature : undefined;
@@ -188,13 +187,15 @@ class Semantics {
       case "enum": {
         const type = this.type(node.typeName ?? expected);
         if (type?.kind !== "enum" || !values<ExplateEnumConstant>(type.enumConstants).some(item => item.name === node.constant)) return;
-        if (node.typeName) add(node.range.from, node.range.from + node.typeName.length, { typeSignature: type.signature });
-        add(node.range.to - node.constant.length, node.range.to, { typeSignature: type.signature });
+        const owner = this.position(node, "type"), constant = this.position(node, "enum");
+        if (node.typeName && owner) add(owner.from, owner.to, { typeSignature: type.signature });
+        if (constant) add(constant.from, constant.to, { typeSignature: type.signature });
         return;
       }
       case "forEach": {
         const form = this.function("foreach");
-        if (form) add(node.range.from, node.range.from + 7,
+        const keyword = this.position(node, "keyword");
+        if (form && keyword) add(keyword.from, keyword.to,
           { signature: form.typeSignature, functionName: form.name, functionKind: "function" });
         this.link(node.source, scope, links);
         const binding = this.loopBinding(node, scope);
@@ -209,15 +210,43 @@ class Semantics {
         const left = this.infer(node.left, scope);
         const operator = values<ExplateFunction>(this.type(left.signature)?.memberFunctions)
           .find(item => item.operatorSymbol === node.operator) ?? this.function(node.operator);
-        const from = this.token(node.left.range.to, node.right.range.from, node.operator);
-        if (operator) add(from, from + node.operator.length,
+        const range = this.position(node, "operator");
+        if (operator && range) add(range.from, range.to,
           { signature: operator.typeSignature, functionName: operator.name, functionKind: operator.kind ?? "function" });
+        return;
+      }
+      case "index": {
+        this.link(node.receiver, scope, links); this.link(node.index, scope, links);
+        const receiver = this.infer(node.receiver, scope);
+        const operator = values<ExplateFunction>(this.type(receiver.signature)?.memberFunctions)
+          .find(item => item.operatorSymbol === "[]");
+        const range = this.position(node, "operator");
+        if (operator && range) add(range.from, range.to,
+          { signature: operator.typeSignature, functionName: operator.name, functionKind: "member" });
+        else if (receiver.path && range) add(range.from, range.to,
+          { memberReceiverPath: receiver.path, functionName: "[]", functionKind: "member" });
+        return;
+      }
+      case "unary": {
+        this.link(node.operand, scope, links);
+        const operator = this.function(node.operator);
+        const range = this.position(node, "operator");
+        if (operator && range) add(range.from, range.to,
+          { signature: operator.typeSignature, functionName: operator.name, functionKind: "function" });
+        return;
+      }
+      case "conditional": {
+        this.link(node.test, scope, links); this.link(node.yes, scope, links); this.link(node.no, scope, links);
+        const operator = this.functions.find(item => item.operatorSymbol === "?:");
+        const range = this.position(node, "operator");
+        if (operator && range) add(range.from, range.to,
+          { signature: operator.typeSignature, functionName: operator.name, functionKind: "function" });
         return;
       }
       case "ifStatement": case "while": case "repeat": case "switch": {
         const form = this.function(node.kind === "ifStatement" ? "if" : node.kind);
-        const keyword = node.kind === "ifStatement" ? "if" : node.kind;
-        if (form) add(node.range.from, node.range.from + keyword.length,
+        const keyword = this.position(node, "keyword");
+        if (form && keyword) add(keyword.from, keyword.to,
           { signature: form.typeSignature, functionName: form.name, functionKind: "function" });
         break;
       }
@@ -282,8 +311,19 @@ export function linksFromParsedModern(source: string, parsed: ParsedRange[], typ
     bindingsAt: (position: number) => Map<string, string>): TemplateLink[] {
   const semantics = new Semantics(source, types, functions, rootType);
   const links: TemplateLink[] = [];
-  for (const range of parsed)
+  for (const range of parsed) {
+    const before = links.length;
     semantics.link(range.expression, semantics.initial(bindingsAt(range.from)), links);
+    if (range.instructionName) {
+      const { from, to } = range.instructionName;
+      links.splice(before, links.length - before, ...links.slice(before).filter(link => link.from !== from || link.to !== to));
+      const name = source.slice(from, to);
+      const instruction = functions.find(item => item.kind === "instruction" &&
+        (item.name === name || values<string>(item.aliases).includes(name)));
+      if (instruction) links.push({ from, to, signature: instruction.typeSignature,
+        functionName: instruction.name, functionKind: "instruction" });
+    }
+  }
   return links;
 }
 
@@ -313,7 +353,7 @@ export async function parsedModernCompletion(source: string, position: number, r
   if (selected.kind === "name" || selected.kind === "call") {
     const prefix = selected.kind === "name" ? selected.name : selected.name;
     return { from: position - (prefix === "__plate_cursor__" ? 0 : prefix.length), options: [
-      ...values(functions).filter(item => item.kind !== "instruction")
+      ...values(functions).filter(item => item.kind === "function" || item.kind === "declaration")
         .map(item => ({ label: item.name, detail: item.exampleSyntax, type: "function" as const })),
       ...[...scope].map(([name, value]) => ({ label: name, detail: value.signature ?? value.path,
         type: "property" as const }))] };

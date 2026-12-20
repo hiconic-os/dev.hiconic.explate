@@ -5,6 +5,7 @@ import { editableTextMap, textOffset, textRange } from "./editableTextMap";
 import { Table2 } from "lucide-solid";
 import type { ExplateFunction, ExplateProperty, ExplateType } from "@dev.hiconic/explate_explate-api-model";
 import { EditorParserClient, type ParsedRange } from "./editorParserClient";
+import { syntaxIndex, type SyntaxRole } from "@dev.hiconic/platescript";
 
 type Unit = "tr" | "td" | "li";
 
@@ -139,6 +140,27 @@ export function WysiwygEditor(props: {
     }) | null;
     const registry = window?.CSS?.highlights;
     if (!document?.body || !registry || !window.Highlight) return;
+    const HighlightCtor = window.Highlight;
+    if (!document.getElementById("explate-syntax-colors")) {
+      const style = document.createElement("style");
+      style.id = "explate-syntax-colors";
+      style.textContent = `
+        ::highlight(explate-keyword),::highlight(explate-boolean),::highlight(explate-null),::highlight(explate-operator){color:#7754ae}
+        ::highlight(explate-declaration),::highlight(explate-variable),::highlight(explate-property){color:#087d91}
+        ::highlight(explate-function),::highlight(explate-member){color:#a05d18}
+        ::highlight(explate-instruction-name){color:#a05d18}
+        ::highlight(explate-type){color:#17668d}
+        ::highlight(explate-enum),::highlight(explate-argument),::highlight(explate-number){color:#9a5c1f}
+        ::highlight(explate-string){color:#357333}
+        html[data-theme=dark] ::highlight(explate-keyword),html[data-theme=dark] ::highlight(explate-boolean),html[data-theme=dark] ::highlight(explate-null),html[data-theme=dark] ::highlight(explate-operator){color:#d2a7e6}
+        html[data-theme=dark] ::highlight(explate-declaration),html[data-theme=dark] ::highlight(explate-variable),html[data-theme=dark] ::highlight(explate-property){color:#9de2cf}
+        html[data-theme=dark] ::highlight(explate-function),html[data-theme=dark] ::highlight(explate-member){color:#e6c382}
+        html[data-theme=dark] ::highlight(explate-instruction-name){color:#e6c382}
+        html[data-theme=dark] ::highlight(explate-type){color:#91c7eb}
+        html[data-theme=dark] ::highlight(explate-enum),html[data-theme=dark] ::highlight(explate-argument),html[data-theme=dark] ::highlight(explate-number){color:#e6bf87}
+        html[data-theme=dark] ::highlight(explate-string){color:#a7d6a4}`;
+      document.head.append(style);
+    }
     const map = editableTextMap(document.body);
     const output: Range[] = [];
     const instruction: Range[] = [];
@@ -152,9 +174,26 @@ export function WysiwygEditor(props: {
       if (open) delimiters.push(open);
       if (close) delimiters.push(close);
     }
-    registry.set("explate-output", new window.Highlight(...output));
-    registry.set("explate-instruction", new window.Highlight(...instruction));
-    registry.set("explate-delimiter", new window.Highlight(...delimiters));
+    registry.set("explate-output", new HighlightCtor(...output));
+    registry.set("explate-instruction", new HighlightCtor(...instruction));
+    registry.set("explate-delimiter", new HighlightCtor(...delimiters));
+    pendingLinkSource = map.source;
+    linkCache = undefined;
+    linkParser.cancel();
+    void linkParser.links(map.source).then(parsed => {
+      if (!document.body || editableTextMap(document.body).source !== map.source) return;
+      linkCache = { source: map.source, parsed };
+      const byRole = new Map<SyntaxRole, Range[]>();
+      for (const expression of parsed) for (const span of syntaxIndex(expression.expression)) {
+        if (span.range.from < expression.from || span.range.to > expression.to) continue;
+        const range = textRange(document, map, span.range.from, span.range.to);
+        const role = expression.instructionName?.from === span.range.from && expression.instructionName?.to === span.range.to
+          ? "instruction" : span.role;
+        if (range && !range.collapsed) byRole.set(role, [...(byRole.get(role) ?? []), range]);
+      }
+      for (const role of ["keyword", "instruction", "declaration", "variable", "property", "function", "member", "operator", "type", "enum", "string", "number", "boolean", "null", "argument"] as SyntaxRole[])
+        registry.set(role === "instruction" ? "explate-instruction-name" : `explate-${role}`, new HighlightCtor(...(byRole.get(role) ?? [])));
+    });
   }
 
   function load(value: string) {
@@ -291,7 +330,7 @@ export function WysiwygEditor(props: {
     const frameRect = frame.getBoundingClientRect();
     const hostRect = host.getBoundingClientRect();
     setLinkMark({ left: frameRect.left - hostRect.left + rect.left,
-      top: frameRect.top - hostRect.top + rect.bottom - 2, width: rect.width, height: 2 });
+      top: frameRect.top - hostRect.top + rect.bottom - 1, width: rect.width, height: 1 });
   }
 
   function clearHoveredLink() {
@@ -658,6 +697,19 @@ export function WysiwygEditor(props: {
           } else if (hoveredLink.path) props.onJump?.(hoveredLink.path);
           else if (hoveredLink.typeSignature) props.onTypeJump?.(hoveredLink.typeSignature);
           else if (hoveredLink.signature) props.onFunctionJump?.(hoveredLink.signature, hoveredLink.functionName, hoveredLink.functionKind);
+          else if (hoveredLink.memberReceiverPath && props.resolveType) {
+            const link = hoveredLink;
+            void (async () => {
+              let type = props.rootType ? await props.resolveType!(props.rootType) : undefined;
+              for (const part of link.memberReceiverPath!.split(".").slice(1)) {
+                const property = (Array.from(type?.properties ?? []) as ExplateProperty[]).find(item => item.name === part);
+                type = property ? await props.resolveType!(property.typeSignature) : undefined;
+              }
+              const member = (Array.from(type?.memberFunctions ?? []) as ExplateFunction[]).find(item =>
+                item.name === link.functionName || item.operatorSymbol === link.functionName);
+              if (member) props.onFunctionJump?.(member.typeSignature, member.name, "member");
+            })();
+          }
         });
         document.body.addEventListener("click", event => {
           const target = event.target as Element;

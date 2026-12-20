@@ -1,5 +1,8 @@
 /** PlateScript's portable source positions use UTF-16 offsets, like browser editors. */
 export type SourceRange = { from: number; to: number };
+export type SyntaxRole = "keyword" | "instruction" | "declaration" | "variable" | "property" | "function" | "member" |
+  "operator" | "type" | "enum" | "string" | "number" | "boolean" | "null" | "argument";
+export type SyntaxSpan = { role: SyntaxRole; range: SourceRange };
 export type PlateReason = { type: "ParseError" | "TypeError" | "EvaluationError"; text: string; range: SourceRange };
 export type PlateResult<T> = { value: T; reasons: [] } | { value?: never; reasons: PlateReason[] };
 export type PlateType = { signature: string; kind: "entity" | "enum" | "scalar" | "collection";
@@ -36,7 +39,7 @@ export type PlateContext = { input: unknown; inputType?: string; types?: PlateTy
   datePattern?: string; temporalDatePattern?: string; temporalTimePattern?: string;
   temporalDateTimePattern?: string; numberPattern?: string };
 
-export type Expression =
+export type Expression = (
   | { kind: "block"; expressions: Expression[]; range: SourceRange }
   | { kind: "declare"; definition: PlateFunction; range: SourceRange }
   | { kind: "bind"; name: string; typeName?: string; mutable: boolean; value: Expression; range: SourceRange }
@@ -58,7 +61,8 @@ export type Expression =
   | { kind: "property"; receiver: Expression; name: string; range: SourceRange }
   | { kind: "index"; receiver: Expression; index: Expression; range: SourceRange }
   | { kind: "call"; receiver?: Expression; name: string; args: Expression[]; range: SourceRange }
-  | { kind: "typed"; typeName: string; positional: Expression[]; named: Record<string, Expression>; range: SourceRange };
+  | { kind: "typed"; typeName: string; positional: Expression[]; named: Record<string, Expression>; range: SourceRange }
+) & { syntax?: SyntaxSpan[] };
 export type PlateSegment = { kind: "text"; text: string; range: SourceRange }
   | { kind: "output" | "silent"; expression: Expression; range: SourceRange }
   | { kind: "instruction"; source: string; range: SourceRange };
@@ -68,6 +72,7 @@ const ok = <T>(value: T): PlateResult<T> => ({ value, reasons: [] });
 const fail = <T>(type: PlateReason["type"], text: string, range: SourceRange): PlateResult<T> =>
   ({ reasons: [{ type, text, range }] });
 type Token = { text: string; range: SourceRange; value?: unknown };
+const syntax = (role: SyntaxRole, range: SourceRange): SyntaxSpan => ({ role, range });
 
 function tokenize(source: string, offset: number): PlateResult<Token[]> {
   const tokens: Token[] = [];
@@ -128,39 +133,48 @@ class ExpressionParser {
         if (!/^[A-Za-z_]\w*$/.test(member.text)) { this.issue = { type: "ParseError", text: "Expected a member name", range: member.range }; break; }
         if (this.peek().text === "(") {
           this.take(); const args = this.arguments(")");
-          left = { kind: "call", receiver: left, name: member.text, args, range: { from: left.range.from, to: this.tokens[this.at - 1].range.to } };
-        } else left = { kind: "property", receiver: left, name: member.text, range: { from: left.range.from, to: member.range.to } };
+          left = { kind: "call", receiver: left, name: member.text, args, range: { from: left.range.from, to: this.tokens[this.at - 1].range.to },
+            syntax: [syntax("member", member.range)] };
+        } else left = { kind: "property", receiver: left, name: member.text, range: { from: left.range.from, to: member.range.to },
+          syntax: [syntax("property", member.range)] };
         continue;
       }
       if (token.text === "[" && 12 >= min) {
         this.take(); const index = this.expression(); const end = this.expect("]");
-        left = { kind: "index", receiver: left, index, range: { from: left.range.from, to: end.range.to } }; continue;
+        left = { kind: "index", receiver: left, index, range: { from: left.range.from, to: end.range.to },
+          syntax: [syntax("operator", token.range), syntax("operator", end.range)] }; continue;
       }
       if (token.text === "(" && left.kind === "name" && 12 >= min) {
         this.take(); const args = this.arguments(")");
-        left = { kind: "call", name: left.name, args, range: { from: left.range.from, to: this.tokens[this.at - 1].range.to } }; continue;
+        left = { kind: "call", name: left.name, args, range: { from: left.range.from, to: this.tokens[this.at - 1].range.to },
+          syntax: [syntax("function", left.range)] }; continue;
       }
       if (token.text === "{" && left.kind === "name" && 12 >= min) {
         this.take(); const positional: Expression[] = []; const named: Record<string, Expression> = {};
+        const namedSyntax: SyntaxSpan[] = [];
         while (this.peek().text !== "}" && this.peek().text !== "<eof>" && !this.issue) {
           if (/^[A-Za-z_]\w*$/.test(this.peek().text) && this.tokens[this.at + 1]?.text === ":") {
-            const name = this.take().text; this.take(); named[name] = this.expression();
+            const name = this.take(); this.take(); named[name.text] = this.expression();
+            namedSyntax.push(syntax("argument", name.range));
           } else positional.push(this.expression());
           if (this.peek().text !== ",") break;
           this.take();
         }
         const end = this.expect("}");
-        left = { kind: "typed", typeName: left.name, positional, named, range: { from: left.range.from, to: end.range.to } }; continue;
+        left = { kind: "typed", typeName: left.name, positional, named, range: { from: left.range.from, to: end.range.to },
+          syntax: [syntax("type", left.range), ...namedSyntax] }; continue;
       }
       const priority = ({ "||": 1, "&&": 2, "==": 3, "!=": 3, "<": 4, "<=": 4, ">": 4, ">=": 4,
         "+": 5, "-": 5, "*": 6, "/": 6, "%": 6 } as Record<string, number>)[token.text];
       if (token.text === "?" && min <= 0) {
-        this.take(); const yes = this.expression(); this.expect(":"); const no = this.expression();
-        left = { kind: "conditional", test: left, yes, no, range: { from: left.range.from, to: no.range.to } }; continue;
+        this.take(); const yes = this.expression(); const colon = this.expect(":"); const no = this.expression();
+        left = { kind: "conditional", test: left, yes, no, range: { from: left.range.from, to: no.range.to },
+          syntax: [syntax("operator", token.range), syntax("operator", colon.range)] }; continue;
       }
       if (!priority || priority < min) break;
       this.take(); const right = this.expression(priority + 1);
-      left = { kind: "binary", operator: token.text, left, right, range: { from: left.range.from, to: right.range.to } };
+      left = { kind: "binary", operator: token.text, left, right, range: { from: left.range.from, to: right.range.to },
+        syntax: [syntax("operator", token.range)] };
     }
     return left;
   }
@@ -179,16 +193,21 @@ class ExpressionParser {
     }
     if (token.text === "(" ) { const value = this.expression(); this.expect(")"); return value; }
     if (["!", "+", "-"].includes(token.text)) {
-      const operand = this.expression(7); return { kind: "unary", operator: token.text, operand, range: { from: token.range.from, to: operand.range.to } };
+      const operand = this.expression(7); return { kind: "unary", operator: token.text, operand, range: { from: token.range.from, to: operand.range.to },
+        syntax: [syntax("operator", token.range)] };
     }
-    if (token.value !== undefined) return { kind: "literal", value: token.value, range: token.range };
-    if (["true", "false", "null"].includes(token.text)) return { kind: "literal", value: token.text === "null" ? null : token.text === "true", range: token.range };
+    if (token.value !== undefined) return { kind: "literal", value: token.value, range: token.range,
+      syntax: [syntax(typeof token.value === "number" ? "number" : "string", token.range)] };
+    if (["true", "false", "null"].includes(token.text)) return { kind: "literal", value: token.text === "null" ? null : token.text === "true", range: token.range,
+      syntax: [syntax(token.text === "null" ? "null" : "boolean", token.range)] };
     if (token.text === "::") {
-      const constant = this.take(); return { kind: "enum", constant: constant.text, range: { from: token.range.from, to: constant.range.to } };
+      const constant = this.take(); return { kind: "enum", constant: constant.text, range: { from: token.range.from, to: constant.range.to },
+        syntax: [syntax("enum", constant.range)] };
     }
     if (/^[A-Za-z_]\w*$/.test(token.text)) {
       if ((token.text === "list" || token.text === "set") && this.peek().text === "<") {
         this.take();
+        const elementFrom = this.peek().range.from;
         let depth = 1; let elementType = "";
         while (depth && this.peek().text !== "<eof>") {
           const part = this.take().text;
@@ -200,9 +219,11 @@ class ExpressionParser {
           this.issue ??= { type: "ParseError", text: `Expected ${token.text}<type>[...]`, range: this.peek().range };
           return { kind: "literal", value: null, range: token.range };
         }
+        const elementTo = this.tokens[this.at - 1].range.from;
         this.take(); const elements = this.arguments("]");
         return { kind: "typedCollection", collection: token.text, elementType, elements,
-          range: { from: token.range.from, to: this.tokens[this.at - 1].range.to } };
+          range: { from: token.range.from, to: this.tokens[this.at - 1].range.to },
+          syntax: [syntax("type", token.range), syntax("type", { from: elementFrom, to: elementTo })] };
       }
       let qualified = token.text; let cursor = this.at;
       while (this.tokens[cursor]?.text === "." && /^[A-Za-z_]\w*$/.test(this.tokens[cursor + 1]?.text ?? "")) {
@@ -211,9 +232,10 @@ class ExpressionParser {
       if (this.tokens[cursor]?.text === "::") {
         this.at = cursor + 1; const constant = this.take();
         return { kind: "enum", typeName: qualified, constant: constant.text,
-          range: { from: token.range.from, to: constant.range.to } };
+          range: { from: token.range.from, to: constant.range.to },
+          syntax: [syntax("type", { from: token.range.from, to: constant.range.from - 2 }), syntax("enum", constant.range)] };
       }
-      return { kind: "name", name: token.text, range: token.range };
+      return { kind: "name", name: token.text, range: token.range, syntax: [syntax("variable", token.range)] };
     }
     this.issue ??= { type: "ParseError", text: `Expected expression, found '${token.text}'`, range: token.range };
     return { kind: "literal", value: null, range: token.range };
@@ -268,16 +290,27 @@ function parseDeclarationOrBlock(source: string, offset: number): PlateResult<Ex
       parameterTypes: declared.slice(names[0] === "this" ? 1 : 0).map(match => match![2].trim()), resultType,
       receiverType: names[0] === "this" ? declared[0]![2].trim() : undefined,
       operator: operator ? declaredName : undefined, content: body.value!, scriptDeclared: true };
-    return ok({ kind: "declare", definition, range });
+    const nameFrom = from + trimmed.indexOf(declaredName, keyword.length);
+    return ok({ kind: "declare", definition, range,
+      syntax: [syntax("keyword", { from, to: from + keyword.length }),
+        syntax(operator ? "operator" : "declaration", { from: nameFrom, to: nameFrom + declaredName.length })] });
   }
   if (trimmed === "break()" || trimmed === "continue()")
-    return ok({ kind: trimmed.slice(0, -2) as "break" | "continue", range });
+    return ok({ kind: trimmed.slice(0, -2) as "break" | "continue", range,
+      syntax: [syntax("keyword", { from, to: from + trimmed.length - 2 })] });
   const binding = /^(let|const)\s+([A-Za-z_]\w*)(?:\s*:\s*([\w.<>,\s]+?))?\s*=\s*([\s\S]+)$/.exec(trimmed);
   if (binding) {
     const valueFrom = trimmed.indexOf(binding[4], binding[0].indexOf("="));
     const value = parseExpression(binding[4], from + valueFrom);
+    const nameFrom = from + trimmed.indexOf(binding[2], binding[1].length);
+    const assignmentFrom = from + trimmed.lastIndexOf("=", valueFrom);
+    const typeFrom = binding[3] ? from + trimmed.indexOf(binding[3], nameFrom - from + binding[2].length) : undefined;
     return value.reasons.length ? value : ok({ kind: "bind", name: binding[2], typeName: binding[3]?.trim(),
-      mutable: binding[1] === "let", value: value.value!, range });
+      mutable: binding[1] === "let", value: value.value!, range,
+      syntax: [syntax("keyword", { from, to: from + binding[1].length }),
+        syntax("declaration", { from: nameFrom, to: nameFrom + binding[2].length }),
+        ...(typeFrom === undefined ? [] : [syntax("type", { from: typeFrom, to: typeFrom + binding[3].length })]),
+        syntax("operator", { from: assignmentFrom, to: assignmentFrom + 1 })] });
   }
   for (const keyword of ["if", "foreach", "while", "repeat", "switch"] as const) {
     if (!trimmed.startsWith(keyword) || /[\w]/.test(trimmed[keyword.length] ?? "")) continue;
@@ -307,7 +340,9 @@ function parseDeclarationOrBlock(source: string, offset: number): PlateResult<Ex
         if (parsed.reasons.length) return parsed;
         no = parsed.value!;
       }
-      return ok({ kind: "ifStatement", test: condition.value!, yes: body!.value!, no, range });
+      return ok({ kind: "ifStatement", test: condition.value!, yes: body!.value!, no, range,
+        syntax: [syntax("keyword", { from, to: from + keyword.length }),
+          ...(rest ? [syntax("keyword", { from: from + trimmed.lastIndexOf("else"), to: from + trimmed.lastIndexOf("else") + 4 })] : [])] });
     }
     if (rest) return fail("ParseError", `Unexpected text after ${keyword} body`, range);
     if (keyword === "foreach") {
@@ -316,10 +351,19 @@ function parseDeclarationOrBlock(source: string, offset: number): PlateResult<Ex
       const sourceCode = iteration[3].trim();
       const source = parseExpression(sourceCode, from + trimmed.indexOf(sourceCode, open));
       if (source.reasons.length) return source;
-      return ok({ kind: "forEach", name: iteration[2], mutable: iteration[1] === "let", source: source.value!, body: body!.value!, range });
+      const headFrom = from + open + 1 + trimmed.slice(open + 1, close).indexOf(head);
+      const nameFrom = headFrom + head.indexOf(iteration[2], iteration[1]?.length ?? 0);
+      const ofFrom = headFrom + head.indexOf("of", nameFrom - headFrom + iteration[2].length);
+      return ok({ kind: "forEach", name: iteration[2], mutable: iteration[1] === "let", source: source.value!, body: body!.value!, range,
+        syntax: [syntax("keyword", { from, to: from + keyword.length }),
+          ...(iteration[1] ? [syntax("keyword", { from: headFrom, to: headFrom + iteration[1].length })] : []),
+          syntax("declaration", { from: nameFrom, to: nameFrom + iteration[2].length }),
+          syntax("keyword", { from: ofFrom, to: ofFrom + 2 })] });
     }
-    if (keyword === "while") return ok({ kind: "while", test: condition.value!, body: body!.value!, range });
-    if (keyword === "repeat") return ok({ kind: "repeat", count: condition.value!, body: body!.value!, range });
+    if (keyword === "while") return ok({ kind: "while", test: condition.value!, body: body!.value!, range,
+      syntax: [syntax("keyword", { from, to: from + keyword.length })] });
+    if (keyword === "repeat") return ok({ kind: "repeat", count: condition.value!, body: body!.value!, range,
+      syntax: [syntax("keyword", { from, to: from + keyword.length })] });
     const choices: { value?: Expression; body: Expression }[] = [];
     const switchBody = tail.slice(1, bodyEnd);
     for (const clause of splitTopLevel(switchBody, ";")) {
@@ -340,7 +384,8 @@ function parseDeclarationOrBlock(source: string, offset: number): PlateResult<Ex
         choices.push({ value: value.value!, body: actionResult.value! });
       } else return fail("ParseError", `Invalid switch clause '${label}'`, range);
     }
-    return ok({ kind: "switch", selector: condition.value!, choices, range });
+    return ok({ kind: "switch", selector: condition.value!, choices, range,
+      syntax: [syntax("keyword", { from, to: from + keyword.length })] });
   }
   const assignment = topLevelEquals(trimmed);
   if (assignment > 0) {
@@ -349,7 +394,8 @@ function parseDeclarationOrBlock(source: string, offset: number): PlateResult<Ex
     if (!["name", "property", "index"].includes(left.value!.kind))
       return fail("ParseError", "Assignment needs a variable, property or index target", range);
     const right = parseExpression(trimmed.slice(assignment + 1), from + assignment + 1);
-    return right.reasons.length ? right : ok({ kind: "assign", target: left.value!, value: right.value!, range });
+    return right.reasons.length ? right : ok({ kind: "assign", target: left.value!, value: right.value!, range,
+      syntax: [syntax("operator", { from: from + assignment, to: from + assignment + 1 })] });
   }
   return undefined;
 }
@@ -484,6 +530,6 @@ export { evaluateExpression, evaluateTemplate, evaluateHtmlDom, validateExpressi
 export { evaluateTemplateAsync, PlateExpressionContinuation } from "./continuation.js";
 export { HiconicTypeCatalog } from "./hiconic.js";
 export { expandHtmlStructure } from "./html.js";
-export { parseEditorExpression, expressionChildren, smallestExpressionAt } from "./editor.js";
+export { parseEditorExpression, parseEditorInstruction, expressionChildren, smallestExpressionAt, syntaxIndex } from "./editor.js";
 export type { EditorExpression } from "./editor.js";
 export type { HiconicReflectedType, HiconicTypeReflection } from "./hiconic.js";

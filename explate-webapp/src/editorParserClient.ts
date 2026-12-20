@@ -1,6 +1,7 @@
 import type { Expression } from "@dev.hiconic/platescript";
 
-export type ParsedRange = { from: number; to: number; expression: Expression };
+export type ParsedRange = { from: number; to: number; expression: Expression;
+  instructionName?: { from: number; to: number } };
 
 export class EditorParserClient {
   private worker?: Worker;

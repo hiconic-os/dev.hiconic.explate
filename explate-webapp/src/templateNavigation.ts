@@ -201,10 +201,13 @@ export function canonicalPath(path: string, bindings: Map<string, string>): stri
 }
 
 export function linksIn(source: string, functions: ExplateFunction[], external: Record<string, string> = {}, dialect: "classic" | "modern" = "classic", types: ExplateType[] = [], rootType?: string, preParsed?: ParsedRange[]): TemplateLink[] {
+  if (preParsed && dialect === "modern")
+    return linksFromParsedModern(source, preParsed, types, functions, rootType,
+      position => bindingsAt(source, position, functions, external, dialect));
+  const ranges = templateRanges(source);
   const references = functionReferences(source, functions, dialect);
   const links: TemplateLink[] = references.map(item => ({ ...item }));
-  for (const range of templateRanges(source)) {
-    if (preParsed?.some(parsed => parsed.from === range.from && parsed.to === range.to)) continue;
+  for (const range of ranges) {
     const code = unquoted(source.slice(range.from, range.to));
     if (dialect === "modern") {
       for (const match of code.matchAll(/\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\{/g)) {
@@ -271,9 +274,6 @@ export function linksIn(source: string, functions: ExplateFunction[], external: 
     }
   }
   if (dialect === "modern" && rootType) {
-    if (preParsed) return [...links.filter(link => !preParsed.some(range => link.from >= range.from && link.to <= range.to)),
-      ...linksFromParsedModern(source, preParsed, types, functions, rootType,
-        position => bindingsAt(source, position, functions, external, dialect))];
     const ast = parsedModernLinks(source, types, functions, rootType,
       position => bindingsAt(source, position, functions, external, dialect));
     return [...links.filter(link => !ast.parsed.some(range => link.from >= range.from && link.to <= range.to)), ...ast.links];
@@ -329,7 +329,8 @@ export async function completionAt(source: string, position: number, rootType: s
   }
   const call = code.match(dialect === "modern" ? /(?:^|[=,(|;{}:?])\s*([\w+*/=<>-]*)$/ : /(?:^|\()\s*([\w+*/=<>-]*)$/);
   if (call) {
-    const options: TemplateCompletion["options"] = list(functions).filter(item => (active.opening === "%(") === (item.kind === "instruction"))
+    const options: TemplateCompletion["options"] = list(functions).filter(item => active.opening === "%(" ? item.kind === "instruction"
+      : dialect === "modern" ? item.kind === "function" || item.kind === "declaration" : item.kind !== "instruction")
       .flatMap(item => [...new Set([dialect === "modern" ? modernName(item.name) : item.name, ...list(item.aliases)])]
         .map(label => ({ label, detail: item.exampleSyntax, type: "function" as const })));
     if (active.opening !== "%(") for (const [name, path] of bindingsAt(source, position, functions, external, dialect))
