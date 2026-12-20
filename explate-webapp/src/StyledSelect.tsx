@@ -28,10 +28,12 @@ export function StyledSelect(props: {
     const above = bounds.top;
     const height = Math.min(280, Math.max(100, Math.max(below, above) - 12));
     const upward = below < Math.min(220, height) && above > below;
+    const labelWidth = Math.max(...props.options.map(option => option.label.length)) * 7.3 + 42;
+    const width = Math.min(window.innerWidth - 16, Math.max(bounds.width, Math.min(320, labelWidth)));
     setPosition({
       top: upward ? Math.max(8, bounds.top - height - 5) : bounds.bottom + 5,
-      left: Math.max(8, Math.min(bounds.left, window.innerWidth - Math.max(bounds.width, 180) - 8)),
-      width: Math.max(bounds.width, 180), maxHeight: height
+      left: Math.max(8, Math.min(bounds.left, window.innerWidth - width - 8)),
+      width, maxHeight: height
     });
     setActive(Math.max(0, props.options.findIndex(option => option.value === props.value)));
     setExpanded(true);
