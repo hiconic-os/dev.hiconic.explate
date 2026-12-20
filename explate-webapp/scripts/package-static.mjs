@@ -1,4 +1,5 @@
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 
@@ -35,7 +36,8 @@ for (const id of publicCases.caseIds) {
   if (JSON.parse(strFromU8(definition)).useCaseId !== id) throw new Error(`Case ID mismatch: ${id}`);
   const bytes = zipSync(entries, { level: 6 });
   await writeFile(path.join(outputPath, "cases", `${id}.zip`), bytes);
-  index.cases.push({ id, url: `${id}.zip`, definition: strFromU8(definition), size: bytes.byteLength });
+  index.cases.push({ id, url: `${id}.zip`, definition: strFromU8(definition), size: bytes.byteLength,
+    revision: createHash("sha256").update(bytes).digest("hex") });
 }
 await writeFile(path.join(outputPath, "cases", "index.json"), JSON.stringify(index));
 await writeFile(path.join(outputPath, ".nojekyll"), "");

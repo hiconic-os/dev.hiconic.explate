@@ -23,9 +23,14 @@ const list = <T,>(value: Iterable<T> | null | undefined): T[] => value ? Array.f
 const shortType = (signature: string) => signature.replace(/(?:[\w$]+\.)+([\w$]+)/g, "$1");
 const typePackage = (signature: string) => signature.includes(".") ? signature.slice(0, signature.lastIndexOf(".") + 1) : "";
 const targetType = (signature: string) => signature.match(/<([^,>]+)/)?.[1] ?? signature;
-const timeModelTypes = ["com.braintribe.model.time.TimeSpan", "com.braintribe.model.time.TimeUnit",
-  "com.braintribe.model.time.DateOffset", "com.braintribe.model.time.DateOffsetUnit"];
-const languageTypes = ["string", "boolean", "integer", "long", "decimal", "date", "list<object>", "set<object>", "map<object,object>", ...timeModelTypes];
+const builtInLanguageTypes = ["string", "boolean", "integer", "long", "decimal", "date", "list<object>", "set<object>", "map<object,object>"];
+const temporalLanguageTypeCandidates = [
+  "dev.hiconic.temporal.model.Date", "dev.hiconic.temporal.model.Time", "dev.hiconic.temporal.model.DateTime",
+  "dev.hiconic.temporal.model.LocalDate", "dev.hiconic.temporal.model.LocalTime", "dev.hiconic.temporal.model.LocalDateTime",
+  "com.braintribe.model.time.TimeSpan", "com.braintribe.model.time.TimeUnit",
+  "com.braintribe.model.time.DateOffset", "com.braintribe.model.time.DateOffsetUnit",
+  "com.braintribe.model.time.CalendarOffset", "com.braintribe.model.time.TimeZoneOffset",
+];
 function genericParts(signature: string): { container: string; arguments_: string[] } | undefined {
   const start = signature.indexOf("<");
   if (start < 0 || !signature.endsWith(">")) return;
@@ -445,7 +450,7 @@ export function App() {
 
   async function loadLanguageTypes(useCase: ExplateUseCase) {
     if (!api()) return;
-    const types = await Promise.all(timeModelTypes.map(signature => api()!.type(useCase.useCaseId, signature).catch(() => undefined)));
+    const types = await Promise.all(temporalLanguageTypeCandidates.map(signature => api()!.type(useCase.useCaseId, signature).catch(() => undefined)));
     if (selected()?.useCaseId === useCase.useCaseId) setLanguageTypeDetails(types.filter((type: ExplateType | undefined): type is ExplateType => Boolean(type)));
   }
 
@@ -819,7 +824,7 @@ export function App() {
           <details class="html-source"><summary><Code2 size={15}/>{t("generated")}</summary><pre>{html()}</pre></details>
           <details class="html-source example-input"><summary><Boxes size={15}/>{t("exampleInput")}</summary><pre>{(() => { try { return JSON.stringify(JSON.parse(selected()?.exampleInput ?? "{}"), null, 2); } catch { return selected()?.exampleInput ?? ""; } })()}</pre></details>
         </div></Show>
-        <Show when={current()?.kind === "model"}><div class="detail"><div class="eyebrow">{t("model")}</div><h2>{selected()?.inputModel}</h2><label class="search-wrap model-search"><Search size={16}/><input class="search" placeholder={t("filter")} value={modelFilter()} onInput={event => setModelFilter(event.currentTarget.value)}/></label><div class="model-type-list"><For each={filteredModelTypes()}>{item => <button class={item.signature === selected()?.inputType ? "input-model-type" : ""} onClick={() => item.signature === selected()?.inputType ? open({ kind: "type", title: "input", signature: item.signature, path: "input", trail: [{ label: "input", signature: item.signature, path: "input" }] }) : open({ kind: "type", title: item.name, signature: item.signature })}><TypeHeading signature={item.signature}/><Show when={item.signature === selected()?.inputType}><span class="input-type-tag">{t("inputType")}</span></Show><Show when={item.description}><small title={item.description ?? ""}>{item.description}</small></Show></button>}</For></div><h3>{t("languageTypes")}</h3><div class="model-type-list"><For each={languageTypes}>{signature => <button onClick={() => open({ kind: "type", title: shortType(signature), signature })}><TypeHeading signature={signature}/></button>}</For></div></div></Show>
+        <Show when={current()?.kind === "model"}><div class="detail"><div class="eyebrow">{t("model")}</div><h2>{selected()?.inputModel}</h2><label class="search-wrap model-search"><Search size={16}/><input class="search" placeholder={t("filter")} value={modelFilter()} onInput={event => setModelFilter(event.currentTarget.value)}/></label><div class="model-type-list"><For each={filteredModelTypes()}>{item => <button class={item.signature === selected()?.inputType ? "input-model-type" : ""} onClick={() => item.signature === selected()?.inputType ? open({ kind: "type", title: "input", signature: item.signature, path: "input", trail: [{ label: "input", signature: item.signature, path: "input" }] }) : open({ kind: "type", title: item.name, signature: item.signature })}><TypeHeading signature={item.signature}/><Show when={item.signature === selected()?.inputType}><span class="input-type-tag">{t("inputType")}</span></Show><Show when={item.description}><small title={item.description ?? ""}>{item.description}</small></Show></button>}</For></div><h3>{t("languageTypes")}</h3><div class="model-type-list"><For each={[...builtInLanguageTypes, ...languageTypeDetails().map(type => type.signature)]}>{signature => <button onClick={() => open({ kind: "type", title: shortType(signature), signature })}><TypeHeading signature={signature}/></button>}</For></div></div></Show>
         <Show when={current()?.kind === "type"}><div class="detail">
           <Show when={current().trail?.length}><div class="path-badges"><For each={current().trail}>{(crumb, index) => <><Show when={index() > 0}><ChevronRight size={14}/></Show><button class={index() === (current().trail?.length ?? 0) - 1 ? "active" : ""} onClick={() => replaceView({ kind: "type", title: crumb.label, signature: crumb.signature, path: crumb.path, trail: current().trail?.slice(0, index() + 1), property: crumb.property })}><small>{shortType(crumb.signature)}</small><strong>{crumb.label}</strong></button></>}</For></div></Show>
           <Show when={current().path}><div class="expression path-expression"><span>{t("path")}</span><code>{`\${${current().path}}`}</code><button class="icon-button" onClick={() => void navigator.clipboard.writeText(`\${${current().path}}`)}><Copy size={14}/>{t("copy")}</button></div></Show>

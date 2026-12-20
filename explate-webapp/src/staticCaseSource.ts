@@ -3,7 +3,7 @@ import type { ExplateCaseSource } from "./api";
 import { ArchiveCaseSource } from "./archiveSource";
 import { decodeGmJson } from "./gmJson";
 
-type Entry = { id: string; url: string; definition: string; size: number };
+type Entry = { id: string; url: string; definition: string; size: number; revision?: string };
 type Index = { formatVersion: 1; cases: Entry[] };
 
 /** Public static case library. Definitions arrive with the index; archives load on demand. */
@@ -16,7 +16,8 @@ export class StaticCaseSource implements ExplateCaseSource {
   private constructor(index: Index) {
     if (index.formatVersion !== 1 || !Array.isArray(index.cases)) throw new Error("Unsupported Explate case index");
     this.definitions = index.cases.map(entry => {
-      if (!/^[a-z][a-z0-9-]*$/.test(entry.id) || entry.url !== `${entry.id}.zip` || this.entries.has(entry.id))
+      if (!/^[a-z][a-z0-9-]*$/.test(entry.id) || entry.url !== `${entry.id}.zip` ||
+          (entry.revision !== undefined && !/^[a-f0-9]{64}$/.test(entry.revision)) || this.entries.has(entry.id))
         throw new Error(`Invalid Explate case index entry: ${entry.id}`);
       this.entries.set(entry.id, entry);
       const definition = decodeGmJson<ExplateUseCase>(entry.definition);
@@ -27,14 +28,18 @@ export class StaticCaseSource implements ExplateCaseSource {
   }
 
   static async openIfPresent(): Promise<StaticCaseSource | undefined> {
-    const response = await fetch("./cases/index.json", { cache: "no-store" });
+    const response = await fetch(`./cases/index.json?v=${Date.now()}`, { cache: "no-store" });
     if (response.status === 404) return undefined;
     if (!response.ok) throw new Error(`Explate case index: HTTP ${response.status}`);
     return new StaticCaseSource(await response.json() as Index);
   }
 
   archiveDownloadUrl(id: string): string | undefined {
-    return this.entries.has(id) ? new URL(`./cases/${id}.zip`, document.baseURI).toString() : undefined;
+    const entry = this.entries.get(id);
+    if (!entry) return undefined;
+    const url = new URL(`./cases/${id}.zip`, document.baseURI);
+    url.searchParams.set("v", entry.revision ?? String(entry.size));
+    return url.toString();
   }
 
   private async source(id: string): Promise<ArchiveCaseSource> {
@@ -47,6 +52,11 @@ export class StaticCaseSource implements ExplateCaseSource {
         if (!response.ok) throw new Error(`Explate case ${id}: HTTP ${response.status}`);
         const bytes = new Uint8Array(await response.arrayBuffer());
         if (bytes.byteLength !== entry.size) throw new Error(`Explate case ${id}: archive size mismatch`);
+        if (entry.revision && crypto.subtle) {
+          const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+          const actual = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+          if (actual !== entry.revision) throw new Error(`Explate case ${id}: archive digest mismatch`);
+        }
         const source = ArchiveCaseSource.fromBytes(bytes);
         const catalog = await source.catalog();
         if (catalog.useCases?.length !== 1 || catalog.useCases[0].useCaseId !== id)

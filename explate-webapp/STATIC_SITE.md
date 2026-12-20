@@ -15,6 +15,10 @@ The ready-to-publish site is `dist/static-site/`. Its root contains
 functions and resources. The catalog loads the small index first and downloads
 one case archive when that case is opened. File upload remains available for
 other case archives. The site needs only static HTTP hosting and no API.
+The index carries each archive's SHA-256 revision. The browser requests the
+archive with that revision in its URL, so a newly deployed index cannot be
+paired with an older browser-cached ZIP. The archive's size is checked before
+it is opened; on secure origins its digest is checked too.
 
 `public-cases.json` is the explicit publication selection. Keep the source
 archive current when publishing; the packaging command fails if a selected
