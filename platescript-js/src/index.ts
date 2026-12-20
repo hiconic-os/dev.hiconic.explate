@@ -15,7 +15,7 @@ export type PlateFunction = { name: string; parameters: readonly string[]; param
   content?: Expression | PlateTemplate;
   /** Template content emits to the caller's sink when used as an instruction. */
   kind?: "function" | "instruction";
-  native?: (receiver: unknown, args: unknown[], context: PlateContext) => unknown;
+  native?: (receiver: unknown, args: unknown[], context: PlateContext) => unknown | Promise<unknown>;
   source?: string };
 export type PlateContext = { input: unknown; inputType?: string; types?: PlateTypeCatalog;
   functions?: readonly PlateFunction[]; values?: Record<string, unknown>;
@@ -30,7 +30,11 @@ export type PlateContext = { input: unknown; inputType?: string; types?: PlateTy
   readProperty?: (value: unknown, name: string) => unknown;
   construct?: (signature: string, values: Record<string, unknown>) => unknown;
   projectTemporal?: (original: unknown, shifted: Date) => unknown;
-  locale?: string; zone?: string };
+  /** An asynchronous resource effect. Evaluation resumes from its explicit frame stack. */
+  resourceDataUrl?: (resource: unknown) => Promise<string>;
+  locale?: string; zone?: string;
+  datePattern?: string; temporalDatePattern?: string; temporalTimePattern?: string;
+  temporalDateTimePattern?: string; numberPattern?: string };
 
 export type Expression =
   | { kind: "block"; expressions: Expression[]; range: SourceRange }
@@ -56,7 +60,8 @@ export type Expression =
   | { kind: "call"; receiver?: Expression; name: string; args: Expression[]; range: SourceRange }
   | { kind: "typed"; typeName: string; positional: Expression[]; named: Record<string, Expression>; range: SourceRange };
 export type PlateSegment = { kind: "text"; text: string; range: SourceRange }
-  | { kind: "output" | "silent"; expression: Expression; range: SourceRange };
+  | { kind: "output" | "silent"; expression: Expression; range: SourceRange }
+  | { kind: "instruction"; source: string; range: SourceRange };
 export type PlateTemplate = { source: string; segments: PlateSegment[] };
 
 const ok = <T>(value: T): PlateResult<T> => ({ value, reasons: [] });
@@ -421,7 +426,7 @@ function balancedEnd(source: string, open: number, opening: string, closing: str
 export class PlateParseTask {
   private cursor = 0;
   private textFrom = 0;
-  private marker?: { kind: "output" | "silent"; from: number; codeFrom: number; depth: number; quote: string; escaped: boolean };
+  private marker?: { kind: "output" | "silent" | "instruction"; from: number; codeFrom: number; depth: number; quote: string; escaped: boolean };
   private segments: PlateSegment[] = [];
   private reasons: PlateReason[] = [];
   private complete = false;
@@ -438,13 +443,12 @@ export class PlateParseTask {
       }
       const i = this.cursor; const char = this.source[i];
       if (!this.marker) {
-        if ((char === "$" || char === "%") && this.source[i + 1] === "{") {
+        if ((char === "$" || char === "%") && (this.source[i + 1] === "{" || char === "%" && this.source[i + 1] === "(")) {
           if (i > this.textFrom) this.segments.push({ kind: "text", text: this.source.slice(this.textFrom, i), range: { from: this.textFrom, to: i } });
-          this.marker = { kind: char === "$" ? "output" : "silent", from: i, codeFrom: i + 2, depth: 0, quote: "", escaped: false };
+          this.marker = { kind: char === "$" ? "output" : this.source[i + 1] === "(" ? "instruction" : "silent",
+            from: i, codeFrom: i + 2, depth: 0, quote: "", escaped: false };
           this.cursor += 2; continue;
         }
-        if (char === "%" && this.source[i + 1] === "(") this.reasons.push({ type: "ParseError",
-          text: "Template instructions require the structural PlateScript evaluator", range: { from: i, to: i + 2 } });
         this.cursor++; continue;
       }
       const marker = this.marker; this.cursor++;
@@ -454,10 +458,14 @@ export class PlateParseTask {
         else if (char === marker.quote) marker.quote = "";
       } else if (char === "'" || char === '"') marker.quote = char;
       else if (char === "{" || char === "(" || char === "[") marker.depth++;
-      else if (char === "}" && marker.depth === 0) {
-        const parsed = parseExpression(this.source.slice(marker.codeFrom, i), marker.codeFrom);
-        if (parsed.reasons.length) this.reasons.push(...parsed.reasons);
-        else this.segments.push({ kind: marker.kind, expression: parsed.value!, range: { from: marker.from, to: this.cursor } });
+      else if ((marker.kind === "instruction" ? char === ")" : char === "}") && marker.depth === 0) {
+        if (marker.kind === "instruction") this.segments.push({ kind: "instruction",
+          source: this.source.slice(marker.codeFrom, i).trim(), range: { from: marker.from, to: this.cursor } });
+        else {
+          const parsed = parseExpression(this.source.slice(marker.codeFrom, i), marker.codeFrom);
+          if (parsed.reasons.length) this.reasons.push(...parsed.reasons);
+          else this.segments.push({ kind: marker.kind, expression: parsed.value!, range: { from: marker.from, to: this.cursor } });
+        }
         this.marker = undefined; this.textFrom = this.cursor;
       } else if (char === "}" || char === ")" || char === "]") marker.depth--;
     }
@@ -473,5 +481,7 @@ export function parseTemplate(source: string): PlateResult<PlateTemplate> {
 }
 
 export { evaluateExpression, evaluateTemplate, evaluateHtmlDom, validateExpression, PlateEvaluationTask } from "./evaluate.js";
+export { evaluateTemplateAsync, PlateExpressionContinuation } from "./continuation.js";
 export { HiconicTypeCatalog } from "./hiconic.js";
+export { expandHtmlStructure } from "./html.js";
 export type { HiconicReflectedType, HiconicTypeReflection } from "./hiconic.js";

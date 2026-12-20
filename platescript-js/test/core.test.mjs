@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { HiconicTypeCatalog, PlateParseTask, PlateEvaluationTask, evaluateExpression, evaluateTemplate, parseExpression,
+import { HiconicTypeCatalog, PlateParseTask, PlateEvaluationTask, evaluateExpression, evaluateTemplate, evaluateTemplateAsync, parseExpression,
   parseTemplate, validateExpression } from "../build/index.js";
 import { Resource } from "@dev.hiconic/gm_gm-core-api";
 
@@ -29,6 +29,56 @@ test("native evaluation escapes HTML and preserves plain text", () => {
   const context = { input: { name: "Ada & Grace" } };
   assert.equal(evaluateTemplate("<p>${input.name}</p>", context, "html").value, "<p>Ada &amp; Grace</p>");
   assert.equal(evaluateTemplate("Hello ${input.name}", context).value, "Hello Ada & Grace");
+});
+
+test("explicit escaping members produce typed safe output without double escaping", () => {
+  const context = { input: { text: `<a title="x&y">'` } };
+  assert.equal(evaluateTemplate('<p>${input.text.htmlEsc()}</p>', context, "html").value,
+    '<p>&lt;a title=&quot;x&amp;y&quot;&gt;&#39;</p>');
+  assert.equal(evaluateTemplate('${input.text.urlEsc()}', context).value,
+    '%3Ca%20title%3D%22x%26y%22%3E%27');
+  assert.equal(evaluateTemplate('${"<".jsStrEsc()}', context).value, '\\u003C');
+  assert.equal(evaluateTemplate('${"<".jsonEsc()}', context).value, '<');
+});
+
+test("number format member uses locale and rejects unsupported DecimalFormat patterns", () => {
+  assert.equal(evaluateTemplate('${input.amount.format("#,##0.00", "de-DE")}', { input: { amount: 1234.5 } }).value,
+    '1.234,50');
+  assert.match(evaluateTemplate('${input.amount.format("0.###E0")}', { input: { amount: 12 } }).reasons[0].text,
+    /Unsupported number format pattern/);
+});
+
+test("standard collection members mutate and read the same values as their Java counterparts", () => {
+  const values = ["Ada", "Grace"];
+  assert.equal(evaluateTemplate('${input.values.get(1)}', { input: { values } }).value, "Grace");
+  assert.equal(evaluateTemplate('${input.values.contains("Ada")}', { input: { values } }).value, "true");
+  assert.equal(evaluateTemplate('%{ input.values.insert(1, "Lin"); input.values.set(0, "A"); }${input.values.get(1)}',
+    { input: { values } }).value, "Lin");
+  assert.deepEqual(values, ["A", "Lin", "Grace"]);
+  assert.match(evaluateTemplate('${input.values.get(10)}', { input: { values } }).reasons[0].text, /out of bounds/);
+  assert.match(evaluateTemplate('${input.values[10]}', { input: { values } }).reasons[0].text, /out of bounds/);
+  const keys = new Map([["name", "Ada"]]);
+  assert.equal(evaluateTemplate('${input.keys.containsKey("name")}', { input: { keys } }).value, "true");
+  assert.equal(evaluateTemplate('%{ input.keys.put("name", "Grace"); }${input.keys.get("name")}',
+    { input: { keys } }).value, "Grace");
+});
+
+test("Date subtraction yields a millisecond TimeSpan and exact shifts keep the temporal type", () => {
+  const day = new Date("2026-01-02T00:00:00Z");
+  const previous = new Date("2026-01-01T00:00:00Z");
+  assert.equal(evaluateTemplate('${(input.day - input.previous).value}', { input: { day, previous } }).value, "86,400,000");
+  assert.equal(evaluateTemplate('${input.day + TimeSpan{1, ::day}}', { input: { day } }).value, "2026-01-03");
+  assert.match(evaluateTemplate('${input.day + TimeSpan{1, ::microSecond}}', { input: { day } }).reasons[0].text,
+    /millisecond-precision/);
+});
+
+test("calendar members follow month ends and the selected zone's daylight-saving time", () => {
+  const monthEnd = new Date("2026-01-31T12:00:00Z");
+  assert.equal(evaluateTemplate('${input.day.plusCalendar(DateOffset{1, ::month}, "UTC")}',
+    { input: { day: monthEnd } }).value, "2026-02-28");
+  const spring = new Date("2026-03-28T11:00:00Z");
+  assert.equal(evaluateTemplate('${input.day.plusCalendar(DateOffset{1, ::day}, "Europe/Berlin").format("yyyy-MM-dd HH:mm", "de-DE", "Europe/Berlin")}',
+    { input: { day: spring } }).value, "2026-03-29 12:00");
 });
 
 test("modern map groups its body and accepts a typed list literal", () => {
@@ -194,6 +244,56 @@ test("evaluation can resume by segment budget", () => {
   assert.equal(result.result.value, "A!B!C");
 });
 
-test("unsupported structural instructions fail explicitly", () => {
-  assert.match(parseTemplate("%(forEach(const x in input.items))").reasons[0].text, /structural/);
+test("structural instructions repeat template content and preserve nested scopes", () => {
+  const source = "<ul>%(forEach(const item in input.items))<li>${item.name}</li>%(end)</ul>";
+  assert.equal(evaluateTemplate(source, { input: { items: [{ name: "Ada" }, { name: "Lin" }] } }, "html").value,
+    "<ul><li>Ada</li><li>Lin</li></ul>");
+  assert.equal(evaluateTemplate("%(forEach(const item in input.items))${item}%(empty)none%(end)",
+    { input: { items: [] } }).value, "none");
+  assert.equal(evaluateTemplate("%(if (input.active))yes%(else)no%(end)", { input: { active: false } }).value, "no");
+  assert.equal(evaluateTemplate("%(repeat(3, index))${index}%(end)", { input: null }).value, "012");
+  assert.equal(evaluateTemplate("%(let i = 0)%(while(i < 3))${i}%{ i = i + 1; }%(end)", { input: null }).value, "012");
+  assert.match(evaluateTemplate("%(forEach(const x in input.items))x", { input: { items: [] } }).reasons[0].text, /Missing/);
+});
+
+test("resource effects suspend within expressions and resume without repeating earlier effects", async () => {
+  const resource = { name: "logo.svg" };
+  let reads = 0, previousCalls = 0;
+  const context = { input: { logo: resource }, functions: [{ name: "count", parameters: [], native() { previousCalls++; return "prefix-"; } }],
+    resourceDataUrl: async received => { assert.equal(received, resource); reads++; await Promise.resolve(); return "data:image/svg+xml;base64,QQ=="; } };
+  const result = await evaluateTemplateAsync('${count() + input.logo.dataUrl()}', context);
+  assert.equal(result.value, "prefix-data:image/svg+xml;base64,QQ==");
+  assert.equal(reads, 1);
+  assert.equal(previousCalls, 1);
+});
+
+test("resource effects work in nested expressions, conditions, and template loops", async () => {
+  const input = { logos: [{ name: "a" }, { name: "b" }] };
+  const context = { input, resourceDataUrl: async resource => `data:${resource.name}` };
+  assert.equal((await evaluateTemplateAsync('%(forEach(const logo in input.logos))${logo.dataUrl()}%(end)', context)).value,
+    "data:adata:b");
+  assert.equal((await evaluateTemplateAsync('${input.logos[0].dataUrl() ? "yes" : "no"}', context)).value, "yes");
+  assert.equal((await evaluateTemplateAsync('${false && input.logos[0].dataUrl()}', context)).value, "false");
+  assert.equal((await evaluateTemplateAsync('${map(input.logos, logo, logo.dataUrl()).size()}', context)).value, "2");
+});
+
+test("a PlateScript function can wait for a resource without exposing async syntax", async () => {
+  const resource = { name: "badge" };
+  const context = { input: { logo: resource }, functions: [{ name: "badgeUrl", parameters: ["resource"],
+    source: '"prefix:" + input.resource.dataUrl()' }],
+    resourceDataUrl: async received => { assert.equal(received, resource); return "data:badge"; } };
+  assert.equal((await evaluateTemplateAsync('${badgeUrl(input.logo)}', context)).value, "prefix:data:badge");
+});
+
+test("the asynchronous template path preserves repeat and while instructions", async () => {
+  assert.equal((await evaluateTemplateAsync('%(repeat(3, index))${index}%(end)', { input: null })).value, "012");
+  assert.equal((await evaluateTemplateAsync('%(let i = 0)%(while(i < 3))${i}%{ i = i + 1; }%(end)',
+    { input: null })).value, "012");
+});
+
+test("resource waits preserve nearest-loop break and continue", async () => {
+  const context = { input: { logos: [{ name: "a" }, { name: "skip" }, { name: "b" }, { name: "stop" }] },
+    resourceDataUrl: async resource => `data:${resource.name}` };
+  const template = '%{ for (const logo of input.logos) { if (logo.name == "skip") { continue(); }; if (logo.name == "stop") { break(); }; emit(logo.dataUrl()); } }';
+  assert.equal((await evaluateTemplateAsync(template, context)).value, "data:adata:b");
 });

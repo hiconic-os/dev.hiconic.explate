@@ -39,6 +39,10 @@ public interface ExplateFunction extends GenericEntity {
     String getResultType();
     void setResultType(String resultType);
 
+    /** Portable implementation, when registered as PlateScript source. */
+    String getImplementationSource();
+    void setImplementationSource(String implementationSource);
+
     String getDescription();
     void setDescription(String description);
 

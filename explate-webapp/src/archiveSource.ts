@@ -1,5 +1,5 @@
 import { strFromU8, unzipSync } from "fflate";
-import type { ExplateCatalog, ExplateDocumentResult, ExplateFunctions, ExplateHtmlResult, ExplateModels, ExplateType, ExplateUseCase } from "@dev.hiconic/explate_explate-api-model";
+import type { ExplateCaseEnvelope, ExplateCatalog, ExplateDocumentResult, ExplateFunctions, ExplateHtmlResult, ExplateModels, ExplateType, ExplateUseCase } from "@dev.hiconic/explate_explate-api-model";
 import type { ExplateCaseSource } from "./api";
 import { ExplateRequestError } from "./api";
 import { evaluateInBrowser } from "./browserEvaluation";
@@ -17,7 +17,7 @@ export class ArchiveCaseSource implements ExplateCaseSource {
   private constructor(files: Record<string, Uint8Array>) {
     this.files = files;
     const manifest = JSON.parse(this.read("manifest.json")) as Manifest;
-    if (manifest.formatVersion !== 1 || !Array.isArray(manifest.caseIds) || !manifest.caseIds.length)
+    if (manifest.formatVersion !== 2 || !Array.isArray(manifest.caseIds) || !manifest.caseIds.length)
       throw new Error("Unsupported or empty Explate archive");
     for (const id of manifest.caseIds) {
       if (!/^[a-z][a-z0-9-]*$/.test(id)) throw new Error(`Invalid case ID in archive: ${id}`);
@@ -33,9 +33,14 @@ export class ArchiveCaseSource implements ExplateCaseSource {
 
   static async open(file: File): Promise<ArchiveCaseSource> {
     if (file.size > 30_000_000) throw new Error("Explate archive exceeds 30 MB");
+    return this.fromBytes(new Uint8Array(await file.arrayBuffer()));
+  }
+
+  static fromBytes(bytes: Uint8Array): ArchiveCaseSource {
+    if (bytes.byteLength > 30_000_000) throw new Error("Explate archive exceeds 30 MB");
     let totalSize = 0;
-    const files = unzipSync(new Uint8Array(await file.arrayBuffer()), { filter(entry) {
-      if (!/^(manifest\.json|cases\/[a-z][a-z0-9-]*\/(models\/(input|instructions)|definition|functions|types)\.json)$/.test(entry.name))
+    const files = unzipSync(bytes, { filter(entry) {
+      if (!/^(manifest\.json|cases\/[a-z][a-z0-9-]*\/((models\/(input|instructions)|definition|envelope|types)\.json|resources\/r[1-9][0-9]*-[A-Za-z0-9._-]+))$/.test(entry.name))
         throw new Error(`Unexpected Explate archive entry: ${entry.name}`);
       totalSize += entry.originalSize;
       if (totalSize > 100_000_000) throw new Error("Expanded Explate archive exceeds 100 MB");
@@ -65,6 +70,17 @@ export class ArchiveCaseSource implements ExplateCaseSource {
     return { inputModel: decodeModelJson(this.read(prefix + "input.json")),
       instructionModel: decodeModelJson(this.read(prefix + "instructions.json")) } as ExplateModels;
   }
+  async envelope(id: string): Promise<ExplateCaseEnvelope> {
+    this.requireCase(id);
+    return decodeGmJson<ExplateCaseEnvelope>(this.read(`cases/${id}/envelope.json`));
+  }
+  async resource(id: string, key: string): Promise<Blob> {
+    this.requireCase(id);
+    if (!/^r[1-9][0-9]*-[A-Za-z0-9._-]+$/.test(key)) throw new Error("Invalid Explate resource key");
+    const bytes = this.files[`cases/${id}/resources/${key}`];
+    if (!bytes) throw new Error(`Missing Explate resource ${key}`);
+    return new Blob([new Uint8Array(bytes)]);
+  }
   async type(id: string, signature: string): Promise<ExplateType> {
     this.requireCase(id);
     const result = this.types.get(id)?.get(signature);
@@ -72,16 +88,16 @@ export class ArchiveCaseSource implements ExplateCaseSource {
     return result;
   }
   async functions(id: string): Promise<ExplateFunctions> {
-    this.requireCase(id);
-    return decodeGmJson<ExplateFunctions>(this.read(`cases/${id}/functions.json`));
+    return (await this.envelope(id)).functions;
   }
   async html(id: string, source: string, dialect: "classic" | "modern"): Promise<ExplateHtmlResult> {
-    const result = evaluateInBrowser(source, this.requireCase(id), [...this.types.get(id)!.values()], false, dialect);
+    const result = await evaluateInBrowser(source, this.requireCase(id), [...this.types.get(id)!.values()], false, dialect,
+      Array.from((await this.functions(id)).functions ?? []), await this.envelope(id), this);
     if (result.reason) throw new ExplateRequestError(result.reason, result.diagnostics);
     return { generatedHtml: result.html ?? "" } as ExplateHtmlResult;
   }
   async validate(id: string, source: string, dialect: "classic" | "modern"): Promise<boolean> {
-    const result = evaluateInBrowser(source, this.requireCase(id), [...this.types.get(id)!.values()], true, dialect);
+    const result = await evaluateInBrowser(source, this.requireCase(id), [...this.types.get(id)!.values()], true, dialect);
     if (result.reason) throw new ExplateRequestError(result.reason, result.diagnostics);
     return true;
   }

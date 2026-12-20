@@ -47,7 +47,7 @@ export function decodeGmJson<T>(json: string): T {
     }
     if (!record(value)) {
       if (typeof value === "string" && expected?.isEnum?.()) return expected.getConstant(value);
-      if (typeof value === "string" && expected?.getTypeSignature?.() === "date") return new Date(value);
+      if (typeof value === "string" && expected?.getTypeSignature?.() === "date") return hc.Date.fromJsDate(new Date(value));
       if (typeof value === "number" && ["integer", "long", "float", "decimal"].includes(expected?.getTypeSignature?.()))
         return expected.instanceFromString(String(value));
       return value;
@@ -58,7 +58,7 @@ export function decodeGmJson<T>(json: string): T {
       return target;
     }
     const signature = value._type;
-    if (signature === "date") return new Date(String(value.value));
+    if (signature === "date") return hc.Date.fromJsDate(new Date(String(value.value)));
     if (signature === "long" || signature === "decimal") return String(value.value);
     if (signature === "float" || signature === "double") return Number(value.value);
     if (signature === "set") return new Set((value.value as unknown[] ?? []).map(item => materialize(item)));

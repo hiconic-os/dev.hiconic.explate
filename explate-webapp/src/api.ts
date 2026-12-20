@@ -1,6 +1,9 @@
-import { EvaluateExplateHtml, EvaluateExplateDocument, ValidateExplateHtml, GetExplateArchive, GetExplateCatalog, GetExplateFunctions, GetExplateModels, GetExplateType,
-  type ExplateArchive, type ExplateCatalog, type ExplateDocumentResult, type ExplateFunctions, type ExplateHtmlResult, type ExplateModels, type ExplateType } from "@dev.hiconic/explate_explate-api-model";
+import { EvaluateExplateHtml, EvaluateExplateDocument, ValidateExplateHtml, GetExplateArchive, GetExplateCatalog, GetExplateCaseEnvelope, GetExplateCaseResource, GetExplateFunctions, GetExplateModels, GetExplateType,
+  type ExplateArchive, type ExplateCaseEnvelope, type ExplateCatalog, type ExplateDocumentResult, type ExplateFunctions, type ExplateHtmlResult, type ExplateModels, type ExplateType } from "@dev.hiconic/explate_explate-api-model";
 import { remote } from "@dev.hiconic/tf.js_hc-js-api";
+import { hc } from "@dev.hiconic/hc-js-base";
+import { TransientSource } from "@dev.hiconic/gm_transient-resource-model";
+import type { Resource } from "@dev.hiconic/gm_resource-model";
 // Register the expected reason subtypes before decoding an unsatisfied response.
 import "@dev.hiconic/gm_essential-reason-model";
 
@@ -12,8 +15,11 @@ export class ExplateRequestError extends Error {
 
 export interface ExplateCaseSource {
   readonly kind: "api" | "archive";
+  archiveDownloadUrl?(useCaseId: string): string | undefined;
   catalog(): Promise<ExplateCatalog>;
   models(useCaseId: string): Promise<ExplateModels>;
+  envelope(useCaseId: string): Promise<ExplateCaseEnvelope>;
+  resource(useCaseId: string, key: string): Promise<Blob>;
   type(useCaseId: string, typeSignature: string): Promise<ExplateType>;
   functions(useCaseId: string): Promise<ExplateFunctions>;
   html(useCaseId: string, source: string, syntaxDialect: "classic" | "modern"): Promise<ExplateHtmlResult>;
@@ -44,6 +50,17 @@ export class ExplateApi implements ExplateCaseSource {
   models(useCaseId: string) {
     const request = GetExplateModels.create(); request.useCaseId = useCaseId;
     return this.evaluate<ExplateModels>(request);
+  }
+  envelope(useCaseId: string) {
+    const request = GetExplateCaseEnvelope.create(); request.useCaseId = useCaseId;
+    return this.evaluate<ExplateCaseEnvelope>(request);
+  }
+  async resource(useCaseId: string, key: string): Promise<Blob> {
+    const request = GetExplateCaseResource.create(); request.useCaseId = useCaseId; request.key = key;
+    const resource = await this.evaluate<Resource>(request);
+    if (!resource.resourceSource || !TransientSource.isInstance(resource.resourceSource))
+      throw new Error(`Explate resource ${key} was not streamed by Web-RPC`);
+    return hc.resources.hasBlob(resource.resourceSource as TransientSource);
   }
   archive(useCaseIds: string[] = []) {
     const request = GetExplateArchive.create(); request.useCaseIds = useCaseIds;

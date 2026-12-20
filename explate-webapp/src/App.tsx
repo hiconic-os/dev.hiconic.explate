@@ -1,8 +1,10 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
-import { BookOpen, Boxes, Braces, CalendarDays, ChevronDown, ChevronRight, CircleDot, Code2, Copy, Download, FileCode2, FileText, Hash, LayoutGrid, ListOrdered, ListTree, Moon, Play, RotateCcw, Search, Sparkles, Sun, Tags, Type as TypeIcon, Upload, X } from "lucide-solid";
-import type { ExplateEnumConstant, ExplateFunction, ExplateLocalizedText, ExplateProperty, ExplateType, ExplateUseCase } from "@dev.hiconic/explate_explate-api-model";
+import { BookOpen, Boxes, Braces, CalendarDays, ChevronDown, ChevronRight, CircleDot, Code2, Copy, Download, FileCode2, FileText, Hash, LayoutGrid, ListOrdered, ListTree, Menu, Moon, Play, RotateCcw, Search, Sparkles, Sun, Tags, Type as TypeIcon, Upload, X } from "lucide-solid";
+import type { ExplateCaseEnvelope, ExplateEnumConstant, ExplateFunction, ExplateLocalizedText, ExplateProperty, ExplateType, ExplateUseCase } from "@dev.hiconic/explate_explate-api-model";
 import { connect, ExplateRequestError, type ExplateApi, type ExplateCaseSource, type ExplateDiagnostic } from "./api";
 import { ArchiveCaseSource } from "./archiveSource";
+import { StaticCaseSource } from "./staticCaseSource";
+import { StyledSelect } from "./StyledSelect";
 import { SourceEditor } from "./SourceEditor";
 import { WysiwygEditor } from "./WysiwygEditor";
 import { SyntaxDiagram } from "./SyntaxDiagram";
@@ -49,7 +51,9 @@ export function App() {
   const [api, setApi] = createSignal<ExplateCaseSource>();
   const [serverApi, setServerApi] = createSignal<ExplateApi>();
   const [cases, setCases] = createSignal<ExplateUseCase[]>([]);
+  const [catalogView, setCatalogView] = createSignal(true);
   const [selected, setSelected] = createSignal<ExplateUseCase>();
+  const [caseEnvelope, setCaseEnvelope] = createSignal<ExplateCaseEnvelope>();
   const [views, setViews] = createSignal<View[]>([{ kind: "overview", title: "Overview" }]);
   const [active, setActive] = createSignal(0);
   const [source, setSource] = createSignal("");
@@ -68,6 +72,7 @@ export function App() {
   const [evaluationEngine, setEvaluationEngine] = createSignal<"server" | "browser">("server");
   const [phase, setPhase] = createSignal("Connecting to demo…");
   const [sidebarWidth, setSidebarWidth] = createSignal(260);
+  const [mobileNavOpen, setMobileNavOpen] = createSignal(false);
   const [tryExpanded, setTryExpanded] = createSignal(false);
   const [sourcePercent, setSourcePercent] = createSignal(50);
   const [propertyNameWidth, setPropertyNameWidth] = createSignal(0);
@@ -81,6 +86,7 @@ export function App() {
   const [modelFilter, setModelFilter] = createSignal("");
   const [modelTypes, setModelTypes] = createSignal<ExplateType[]>([]);
   const [languageTypeDetails, setLanguageTypeDetails] = createSignal<ExplateType[]>([]);
+  const [caseLoad, setCaseLoad] = createSignal<{ caseId: string; status: "loading" | "ready" | "failed"; error?: string }>();
   const editorTypes = createMemo(() => [...modelTypes(), ...languageTypeDetails()]);
   const caseStates = new Map<string, { views: View[]; active: number; source: string; html: string; syntaxDialect: "classic" | "modern" }>();
   const playStates = new Map<string, { source: string; html: string; dialect: "classic" | "modern" }>();
@@ -194,19 +200,26 @@ export function App() {
   async function initialize() {
     try {
       setPhase("Connecting to demo…");
-      let client: ExplateApi;
-      try { client = await connect(); }
-      catch { setPhase(t("openArchive")); return; }
-      setServerApi(client); setApi(client);
+      const staticSource = await StaticCaseSource.openIfPresent();
+      if (staticSource) {
+        setApi(staticSource); setEvaluationEngine("browser");
+      } else {
+        let client: ExplateApi;
+        try { client = await connect(); }
+        catch { setPhase(t("openArchive")); return; }
+        setServerApi(client); setApi(client);
+      }
       setPhase("Loading use cases…");
-      const catalog = await client.catalog();
+      const catalog = await api()!.catalog();
       setPhase("Preparing example…");
       const available = list<ExplateUseCase>(catalog.useCases);
       setCases(available);
       const requested = new URLSearchParams(location.search).get("case");
-      if (available.length) await choose(available.find(item => item.useCaseId === requested) ?? available[0], false);
-      restoreViewFromUrl();
-      updateRoute(true);
+      const requestedCase = available.find(item => item.useCaseId === requested);
+      if (requestedCase) {
+        await choose(requestedCase, false);
+        restoreViewFromUrl();
+      } else setCatalogView(true);
     } catch (caught) { fail(caught); }
   }
 
@@ -216,10 +229,9 @@ export function App() {
       setPhase(t("loadingArchive"));
       const source = await ArchiveCaseSource.open(file);
       const catalog = await source.catalog();
-      setSelected(undefined); setApi(source); setCases(list(catalog.useCases));
+      setSelected(undefined); setCaseLoad(undefined); setApi(source); setCases(list(catalog.useCases));
       setEvaluationEngine("browser"); setViews([{ kind: "overview", title: "Overview" }]); setActive(0);
-      await choose(list(catalog.useCases)[0], false);
-      updateRoute(true);
+      goToCases(true);
     } catch (caught) { fail(caught); }
   }
 
@@ -228,18 +240,22 @@ export function App() {
     if (!source) return;
     try {
       const catalog = await source.catalog();
-      setSelected(undefined); setApi(source); setCases(list(catalog.useCases));
+      setSelected(undefined); setCaseLoad(undefined); setApi(source); setCases(list(catalog.useCases));
       setEvaluationEngine("server"); setViews([{ kind: "overview", title: "Overview" }]); setActive(0);
-      await choose(list(catalog.useCases)[0], false);
-      updateRoute(true);
+      goToCases(true);
     } catch (caught) { fail(caught); }
   }
 
-  async function downloadArchive(allCases = false) {
+  async function downloadArchive(caseId?: string) {
+    const staticUrl = caseId && api()?.archiveDownloadUrl?.(caseId);
+    if (staticUrl) {
+      const link = document.createElement("a"); link.href = staticUrl; link.download = `${caseId}.zip`; link.click();
+      return;
+    }
     const source = serverApi();
     if (!source) return;
     try {
-      const result = await source.archive(allCases || !selected() ? [] : [selected()!.useCaseId]);
+      const result = await source.archive(caseId ? [caseId] : []);
       const bytes = Uint8Array.from(atob(result.zipBase64), character => character.charCodeAt(0));
       const url = URL.createObjectURL(new Blob([bytes], { type: "application/zip" }));
       const link = document.createElement("a"); link.href = url; link.download = result.fileName;
@@ -249,14 +265,15 @@ export function App() {
 
   async function choose(useCase: ExplateUseCase, push = true) {
     const previous = selected();
-    if (previous?.useCaseId === useCase.useCaseId) return;
+    setCatalogView(false);
+    if (previous?.useCaseId === useCase.useCaseId) { if (push) updateRoute(); return; }
     savePlay();
     if (previous && (current()?.kind === "functions" || current()?.kind === "instructions" || current()?.kind === "declarations"))
       catalogFilters.set(`${previous.useCaseId}:${current().kind}`, { text: filter(), category: functionCategoryFilter() });
     if (previous) caseStates.set(previous.useCaseId, { views: views(), active: active(), source: source(), html: html(), syntaxDialect: syntaxDialect() });
     const saved = caseStates.get(useCase.useCaseId);
     editorTypeCache.clear();
-    setSelected(useCase); setSource(saved?.source ?? useCase.exampleTemplate ?? ""); setHtml(saved?.html ?? ""); setSyntaxDialect("modern"); setType(undefined); setFunctions([]); setModelTypes([]); setLanguageTypeDetails([]); setBusy(false);
+    setSelected(useCase); setCaseLoad({ caseId: useCase.useCaseId, status: "loading" }); setCaseEnvelope(undefined); setSource(saved?.source ?? useCase.exampleTemplate ?? ""); setHtml(saved?.html ?? ""); setSyntaxDialect("modern"); setType(undefined); setFunctions([]); setModelTypes([]); setLanguageTypeDetails([]); setBusy(false);
     setDocxBase64(""); setDocxName(""); if (pdfUrl()) URL.revokeObjectURL(pdfUrl()); setPdfUrl("");
     setViews(saved?.views ?? [{ kind: "overview", title: "Overview" }]); setActive(saved?.active ?? 0); setError(""); setDiagnostics([]);
     const restoredKind = current()?.kind;
@@ -264,10 +281,29 @@ export function App() {
     setFilter(restoredFilter?.text ?? ""); setFunctionCategoryFilter(restoredFilter?.category ?? "all");
     if (push) updateRoute();
     setPhase("Loading models…");
-    await deployCaseModels(await api()!.models(useCase.useCaseId));
-    await loadFunctions(useCase);
-    void loadModelTypes(useCase);
-    void loadLanguageTypes(useCase);
+    try {
+      await deployCaseModels(await api()!.models(useCase.useCaseId));
+      const envelope = await api()!.envelope(useCase.useCaseId);
+      if (selected()?.useCaseId !== useCase.useCaseId) return;
+      setCaseEnvelope(envelope);
+      setFunctions(list<ExplateFunction>(envelope.functions?.functions));
+      void Promise.all([loadModelTypes(useCase), loadLanguageTypes(useCase)]).then(() => {
+        if (selected()?.useCaseId === useCase.useCaseId) setCaseLoad({ caseId: useCase.useCaseId, status: "ready" });
+      }).catch(caught => {
+        if (selected()?.useCaseId === useCase.useCaseId) {
+          const message = `${t("model")}: ${caught instanceof Error ? caught.message : String(caught)}`;
+          setCaseLoad({ caseId: useCase.useCaseId, status: "failed", error: message });
+          fail(new Error(message));
+        }
+      });
+    } catch (caught) {
+      if (selected()?.useCaseId === useCase.useCaseId) {
+        const message = `${t("model")}: ${caught instanceof Error ? caught.message : String(caught)}`;
+        setCaseLoad({ caseId: useCase.useCaseId, status: "failed", error: message });
+        fail(new Error(message));
+      }
+      return;
+    }
     if (current()?.kind === "type") void loadType(current().signature!);
     if (!saved) setTryExpanded(false);
   }
@@ -295,11 +331,36 @@ export function App() {
     else history.pushState(state, "", url);
   }
 
+  function goToCases(replace = false) {
+    if (catalogView() && !replace) return;
+    setMobileNavOpen(false);
+    setCatalogView(true);
+    const url = new URL(location.href);
+    for (const key of ["case", "view", "type", "path", "example", "mode"]) url.searchParams.delete(key);
+    if (replace) history.replaceState({ catalog: true }, "", url);
+    else history.pushState({ catalog: true }, "", url);
+  }
+
+  async function showGuide() {
+    if (catalogView()) {
+      const useCase = selected() ?? cases()[0];
+      if (useCase) await choose(useCase);
+      else {
+        setViews([{ kind: "guide", title: t("guide") }]);
+        setActive(0);
+        setCatalogView(false);
+        return;
+      }
+    }
+    open({ kind: "guide", title: t("guide") });
+  }
+
   function restoreViewFromUrl() {
     const params = new URLSearchParams(location.search);
     const saved = history.state?.caseId === selected()?.useCaseId ? history.state?.view as View | undefined : undefined;
     const kind = params.get("view") as View["kind"] | null;
-    const view = saved ?? (kind ? { kind, title: kind === "type" ? shortType(params.get("type") ?? "") : kind,
+    const view = saved ?? (kind ? { kind, title: kind === "type" ? shortType(params.get("type") ?? "")
+      : kind === "play" ? t(params.get("mode") === "visual" ? "htmlVisual" : "htmlText") : kind,
       mode: kind === "play" ? (params.get("mode") === "visual" ? "visual" as const : "source" as const) : undefined,
       signature: (kind === "play" ? params.get("example") : params.get("type")) ?? undefined,
       path: params.get("path") ?? undefined } : undefined);
@@ -331,8 +392,12 @@ export function App() {
 
   function restoreRoute() {
     const params = new URLSearchParams(location.search);
+    if (!params.has("case")) { setCatalogView(true); return; }
     const chosen = cases().find(item => item.useCaseId === params.get("case"));
-    if (chosen && chosen.useCaseId !== selected()?.useCaseId) void choose(chosen, false);
+    if (chosen) {
+      setCatalogView(false);
+      if (chosen.useCaseId !== selected()?.useCaseId) { void choose(chosen, false).then(restoreViewFromUrl); return; }
+    }
     restoreViewFromUrl();
   }
 
@@ -347,12 +412,18 @@ export function App() {
       seen.add(signature);
       try {
         const item = await api()!.type(useCase.useCaseId, signature);
-        if (item.kind === "entity" || item.kind === "enum") found.push(item);
+        if (item.kind === "entity" || item.kind === "enum") {
+          found.push(item);
+          if (found.length === 1 && selected()?.useCaseId === useCase.useCaseId) setModelTypes([...found]);
+        }
         for (const property of list<ExplateProperty>(item.properties)) {
           const next = targetType(property.typeSignature);
           if (!seen.has(next) && next.includes(".")) queue.push(next);
         }
-      } catch { /* A referenced type can belong to a dependency outside the selected input model. */ }
+      } catch (caught) {
+        if (signature === useCase.inputType) throw caught;
+        // A referenced type can belong to a dependency outside the selected input model.
+      }
     }
     if (selected()?.useCaseId === useCase.useCaseId) setModelTypes(found.sort((a, b) => a.name.localeCompare(b.name)));
   }
@@ -363,14 +434,8 @@ export function App() {
     if (selected()?.useCaseId === useCase.useCaseId) setLanguageTypeDetails(types.filter((type: ExplateType | undefined): type is ExplateType => Boolean(type)));
   }
 
-  async function loadFunctions(useCase = selected()) {
-    if (!useCase || !api()) return;
-    try { const result = list<ExplateFunction>((await api()!.functions(useCase.useCaseId)).functions);
-      if (selected()?.useCaseId === useCase.useCaseId) setFunctions(result); }
-    catch (caught) { fail(caught); }
-  }
-
   function open(view: View, push = true) {
+    setMobileNavOpen(false);
     if (view.kind === "play" || view.kind === "document") setTryExpanded(true);
     if (view.kind === "play") {
       const mode = view.mode ?? "source";
@@ -505,8 +570,8 @@ export function App() {
     const template = source();
     const engine = evaluationEngine();
     setBusy(true); setError(""); setDiagnostics([]); setHtml("");
-    try { const result = engine === "browser" ? (() => {
-        const local = evaluateInBrowser(template, selected()!, editorTypes(), false, syntaxDialect());
+    try { const result = engine === "browser" ? await (async () => {
+        const local = await evaluateInBrowser(template, selected()!, editorTypes(), false, syntaxDialect(), functions(), caseEnvelope(), api()!);
         if (local.reason) throw new ExplateRequestError(local.reason, local.diagnostics);
         return local.html ?? "";
       })() : (await timeout(api()!.html(useCaseId, template, syntaxDialect()), 20000, t("timeout"))).generatedHtml;
@@ -526,7 +591,7 @@ export function App() {
       if (selected()?.useCaseId !== useCaseId || source() !== value || syntaxDialect() !== dialect || evaluationEngine() !== engine) return;
       try {
         if (engine === "browser") {
-          const local = evaluateInBrowser(value, selected()!, editorTypes(), true, dialect);
+          const local = await evaluateInBrowser(value, selected()!, editorTypes(), true, dialect);
           if (local.reason) throw new ExplateRequestError(local.reason, local.diagnostics);
         } else await api()!.validate(useCaseId, value, dialect);
         if (selected()?.useCaseId === useCaseId && source() === value && evaluationEngine() === engine) setDiagnostics([]);
@@ -652,20 +717,33 @@ export function App() {
     `${item.signature} ${item.description ?? ""}`.toLowerCase().includes(modelFilter().toLowerCase())));
 
   return <main>
-    <header><div class="brand"><span class="brand-mark"><Braces size={22} strokeWidth={2.2}/></span><div><strong>Explate</strong><small>PlateScript · {t("brandSubtitle")}</small></div></div>
-      <nav><For each={cases()}>{useCase => <button class={selected()?.useCaseId === useCase.useCaseId ? "chosen" : ""} onClick={() => void choose(useCase)}><Sparkles size={14}/>{caseName(useCase)}</button>}</For></nav>
-      <label class="subtle icon-button upload-label" title={t("openArchive")}><Upload size={16}/>{t("openArchive")}<input type="file" accept=".zip,application/zip" onChange={event => void openArchive(event.currentTarget.files?.[0])}/></label>
-      <Show when={serverApi() && api()?.kind === "archive"}><button class="subtle icon-button" onClick={() => void switchToServer()}>{t("serverSource")}</button></Show>
-      <Show when={serverApi() && api()?.kind === "api"}><button class="subtle icon-button" title={t("downloadArchive")} onClick={() => void downloadArchive()}><Download size={16}/>{t("downloadArchive")}</button></Show>
-      <Show when={serverApi() && api()?.kind === "api" && cases().length > 1}><button class="subtle icon-button" title={t("downloadAllArchives")} onClick={() => void downloadArchive(true)}><Download size={16}/>{t("downloadAllArchives")}</button></Show>
-      <label class="header-select"><span class="sr-only">Language</span><select aria-label="Language" value={language()} onChange={event => changeLanguage(event.currentTarget.value as Language)}><For each={Object.entries(languages)}>{([code, name]) => <option value={code}>{name}</option>}</For></select></label>
+    <header><button class="brand brand-button" aria-label={t("backToCases")} onClick={() => goToCases()}><span class="brand-mark"><Braces size={22} strokeWidth={2.2}/></span><strong>Explate</strong></button>
+      <nav class="header-context"><Show when={!catalogView() && selected()}>{useCase => <><button onClick={() => goToCases()}>{t("backToCases")}</button><ChevronRight size={15}/><strong>{caseName(useCase())}</strong></>}</Show></nav>
+      <Show when={!catalogView() && selected()}><button class="subtle icon-button mobile-nav-toggle" aria-label={t("explore")} aria-expanded={mobileNavOpen()} onClick={() => setMobileNavOpen(value => !value)}><Menu size={19}/></button></Show>
+      <StyledSelect class="header-select" label={t("language")} value={language()} options={Object.entries(languages).map(([value, label]) => ({ value, label }))} onChange={value => changeLanguage(value as Language)}/>
       <button class="subtle icon-button theme-toggle" aria-label={t("theme")} title={theme() === "dark" ? t("light") : t("dark")} onClick={() => changeTheme(theme() === "dark" ? "light" : "dark")}>{theme() === "dark" ? <Sun size={17}/> : <Moon size={17}/>}</button>
-      <button class="subtle icon-button" onClick={() => open({ kind: "guide", title: t("guide") })}><BookOpen size={16}/>{t("guide")}</button>
+      <button class="subtle icon-button" onClick={() => void showGuide()}><BookOpen size={16}/>{t("guide")}</button>
     </header>
-    <Show when={error() && !accessIssue()}><div class="error"><strong>{t("error")}</strong><span>{error()}</span><button aria-label="Dismiss error" onClick={() => setError("")}><X size={17}/></button></div></Show>
+    <Show when={!catalogView() && caseLoad()?.status === "failed" && !accessIssue()}><div class="error" role="alert"><strong>{t("error")}</strong><span>{caseLoad()?.error}</span></div></Show>
+    <Show when={error() && caseLoad()?.status !== "failed" && !accessIssue()}><div class="error"><strong>{t("error")}</strong><span>{error()}</span><button aria-label="Dismiss error" onClick={() => setError("")}><X size={17}/></button></div></Show>
     <Show when={accessIssue()}>{issue => <div class="access-overlay" role="dialog" aria-modal="true" aria-live="polite"><div class="access-card"><h2>{t(issue() === "session" ? "sessionRequired" : "accessDenied")}</h2><p>{t(issue() === "session" ? "sessionRequiredHelp" : "accessDeniedHelp")}</p><small>{error()}</small><div class="access-actions"><button onClick={() => { setAccessIssue(null); setError(""); void initialize(); }}>{t("retry")}</button><Show when={platformLoginUrl()}>{url => <a class="login" href={url()}>{t("platformLogin")}</a>}</Show></div></div></div>}</Show>
-    <section class="workspace">
+    <Show when={!catalogView()} fallback={<section class="case-library">
+      <div class="case-library-heading"><div><h1>{t("caseLibrary")}</h1></div><div class="case-library-actions">
+        <label class="subtle icon-button upload-label"><Upload size={16}/>{t("openArchive")}<input type="file" accept=".zip,application/zip" onChange={event => void openArchive(event.currentTarget.files?.[0])}/></label>
+        <Show when={serverApi() && api()?.kind === "archive"}><button class="subtle icon-button" onClick={() => void switchToServer()}>{t("serverSource")}</button></Show>
+        <Show when={serverApi() && api()?.kind === "api" && cases().length > 1}><button class="subtle icon-button" onClick={() => void downloadArchive()}><Download size={16}/>{t("downloadAllArchives")}</button></Show>
+      </div></div>
+      <Show when={cases().length} fallback={<div class="case-library-empty"><Boxes size={30}/><span>{phase() === t("openArchive") ? t("noCases") : phase()}</span></div>}>
+        <div class="case-library-grid"><For each={cases()}>{useCase => <article class="case-library-card">
+          <button class="case-library-open" onClick={() => void choose(useCase)}><span class="case-library-icon">{useCase.useCaseId === "travel-itinerary" ? <CalendarDays size={23}/> : useCase.projectionType?.toLowerCase().includes("word") ? <FileText size={23}/> : <FileCode2 size={23}/>}</span><strong>{caseName(useCase)}</strong><p>{caseDescription(useCase)}</p><span class="case-library-enter">{t("openCase")} <ChevronRight size={15}/></span></button>
+          <Show when={api()?.kind === "api" || api()?.archiveDownloadUrl?.(useCase.useCaseId)}><button class="case-library-download" aria-label={`${t("downloadArchive")}: ${caseName(useCase)}`} title={t("downloadArchive")} onClick={() => void downloadArchive(useCase.useCaseId)}><Download size={16}/></button></Show>
+        </article>}</For></div>
+      </Show>
+    </section>}>
+    <section class={`workspace ${mobileNavOpen() ? "mobile-nav-open" : ""} ${!selected() ? "guide-only" : ""}`}>
+      <Show when={mobileNavOpen()}><button class="mobile-nav-backdrop" aria-label={t("backToCases")} onClick={() => setMobileNavOpen(false)}/></Show>
       <aside style={`width:${sidebarWidth()}px`}><h2>{selected() ? caseName(selected()) : phase()}</h2>
+        <Show when={selected() && (api()?.kind === "api" || api()?.archiveDownloadUrl?.(selected()!.useCaseId))}><button class="aside-action" onClick={() => void downloadArchive(selected()!.useCaseId)}><Download size={17}/>{t("downloadArchive")}</button></Show>
         <button class="aside-action" onClick={() => open({ kind: "overview", title: t("overview") })} disabled={!selected()}><LayoutGrid size={17}/>{t("overview")} <ChevronRight class="trailing" size={16}/></button>
         <div class="aside-section-label">{t("explore")}</div>
         <button class="aside-action" onClick={openInputType} disabled={!selected()}><ListTree size={17}/>{t("inputType")} <ChevronRight class="trailing" size={16}/></button>
@@ -687,14 +765,14 @@ export function App() {
       <section class="content">
         <div class="tabs"><For each={views()}>{(view, index) => <div class={`tab ${active() === index() ? "active" : ""}`}><button onClick={() => { activate(index()); if (view.kind === "type") void loadType(view.signature!); updateRoute(); }}>{view.kind === "overview" ? <LayoutGrid size={15}/> : view.kind === "play" ? <Sparkles size={15}/> : view.kind === "document" ? <FileText size={15}/> : view.kind === "type" || view.kind === "model" || view.kind === "instructions" ? <ListTree size={15}/> : view.kind === "functions" || view.kind === "declarations" || view.kind === "function" || view.kind === "forms" || view.kind === "form" ? <Braces size={15}/> : <BookOpen size={15}/>}<span>{view.kind === "overview" ? t("overview") : view.kind === "play" ? view.title : view.kind === "guide" ? t("guide") : view.kind === "model" ? t("model") : view.kind === "functions" ? t("languageElements") : view.kind === "instructions" ? t("instructions") : view.kind === "declarations" ? t("declarations") : view.kind === "forms" ? t("templateForms") : view.kind === "form" ? t(`templateForm_${view.signature}`) : view.kind === "defaults" ? t("defaults") : view.kind === "type" && view.path === "input" ? t("inputType") : view.title}</span></button><Show when={index() > 0}><button class="tab-close" aria-label={`Close ${view.title}`} onClick={() => close(index())}><X size={13}/></button></Show></div>}</For></div>
         <Show when={current()?.kind === "overview"}><div class="detail case-overview">
-          <div class="eyebrow">{t("useCase")}</div><h2>{caseName(selected())}</h2><p class="case-overview-intro">{caseDescription(selected())}</p>
+          <h2>{caseName(selected())}</h2><p class="case-overview-intro">{caseDescription(selected())}</p>
           <div class="case-overview-meta"><div><span>{t("inputModel")}</span><code title={selected()?.inputModel}>{selected()?.inputModel}</code></div><div><span>{t("inputType")}</span><code title={selected()?.inputType}>{selected()?.inputType}</code></div><div><span>{t("projection")}</span><code>{selected()?.projectionType}{selected()?.documentPreviewAvailable ? " · DOCX → PDF" : ""}</code></div></div>
           <h3>{t("explore")}</h3><div class="case-overview-cards">
             <button onClick={openInputType}><ListTree size={21}/><strong>{t("inputType")}</strong><span>{shortType(selected()?.inputType ?? "")}</span></button>
             <button onClick={() => open({ kind: "model", title: t("model") })}><Boxes size={21}/><strong>{t("model")}</strong><span>{t("modelTypes")}: {modelTypes().length}</span></button>
-            <button onClick={() => openCatalog("functions")}><Braces size={21}/><strong>{t("languageElements")}</strong><span>{functions().filter(item => item.kind === "function").length} {t("available")}</span></button>
-            <button onClick={() => openCatalog("members")}><Boxes size={21}/><strong>{t("functions")}</strong><span>{functions().filter(item => item.kind === "member").length} {t("available")}</span></button>
-            <button onClick={() => openCatalog("instructions")}><ListTree size={21}/><strong>{t("instructions")}</strong><span>{functions().filter(item => item.kind === "instruction").length} {t("available")}</span></button>
+            <button onClick={() => openCatalog("functions")}><Braces size={21}/><strong>{t("languageElements")}</strong><span>{functions().filter(item => item.kind === "function").length}</span></button>
+            <button onClick={() => openCatalog("members")}><Boxes size={21}/><strong>{t("functions")}</strong><span>{functions().filter(item => item.kind === "member").length}</span></button>
+            <button onClick={() => openCatalog("instructions")}><ListTree size={21}/><strong>{t("instructions")}</strong><span>{functions().filter(item => item.kind === "instruction").length}</span></button>
             <button onClick={() => open({ kind: "forms", title: t("templateForms") })}><Code2 size={21}/><strong>{t("templateForms")}</strong><span>{t("formExploreHint")}</span></button>
             <button onClick={() => open({ kind: "defaults", title: t("defaults") })}><Tags size={21}/><strong>{t("defaults")}</strong><span>{selected()?.defaultLocale} · {selected()?.defaultZoneId}</span></button>
           </div>
@@ -711,15 +789,14 @@ export function App() {
           openFunctions={() => openCatalog("functions")} openInstructions={() => openCatalog("instructions")}/></Show>
         <Show when={current()?.kind === "document"}><div class="detail document-preview"><div class="eyebrow">{t("wordPreview")}</div><h2>{t("wordPreview")}</h2><p>{t("wordHelp")}</p><div class="document-controls"><label class="subtle icon-button upload-label"><Upload size={16}/>{docxName() || t("chooseDocx")}<input type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={event => void selectDocument(event.currentTarget.files?.[0])}/></label><button class="primary icon-button" disabled={!docxBase64() || busy()} onClick={() => void evaluateDocument()}><Play size={16}/>{busy() ? t("evaluating") : t("evaluate")}</button><Show when={pdfUrl()}><a class="subtle icon-button download-link" href={pdfUrl()} download={docxName().replace(/\.docx$/i, ".pdf")}><Download size={16}/>{t("downloadPdf")}</a></Show></div><Show when={pdfUrl()} fallback={<div class="document-empty"><FileText size={32}/><span>{t("wordEmpty")}</span></div>}><iframe class="pdf-preview" title={t("wordPreview")} src={pdfUrl()}/></Show></div></Show>
         <Show when={current()?.kind === "play"}><div class="play">
-          <div class="pane-head"><div><div class="eyebrow">{t("playground")}</div><h2>{current()?.title ?? t("try")}</h2></div><div class="pane-actions">
-            <select aria-label={t("examples")} title={t("examples")} value={current()?.signature ?? "default"} onChange={event => { const mode = current()?.mode ?? "source"; const example = playExamples(mode).find(item => item.id === event.currentTarget.value); if (example) open({ kind: "play", mode, title: example.title, signature: example.id, example }); }}><For each={playExamples(current()?.mode ?? "source")}>{example => <option value={example.id}>{example.title}</option>}</For></select>
-            <button class="subtle icon-button" title={t("reset")} onClick={() => { editSource(current()?.example?.source ?? playExamples(current()?.mode ?? "source")[0]?.source ?? ""); setHtml(""); }}><RotateCcw size={16}/>{t("reset")}</button>
-            <select class="evaluation-engine" aria-label={t("evaluationEngine")} title={evaluationEngine() === "browser" ? t("evaluationBrowserHint") : t("evaluationEngine")} value={evaluationEngine()} onChange={event => { setEvaluationEngine(event.currentTarget.value as "server" | "browser"); editSource(source()); }}>
-              <Show when={api()?.kind === "api"}><option value="server">{t("evaluationServer")}</option></Show><option value="browser">{t("evaluationBrowser")}</option>
-            </select>
-            <button class="primary icon-button" disabled={busy()} onClick={() => void evaluate()}><Play size={16} fill="currentColor"/>{busy() ? t("evaluating") : t("evaluate")}</button>
+          <div class="pane-head"><div><h2>{current()?.title ?? t("try")}</h2></div><div class="pane-actions">
+            <StyledSelect label={t("examples")} value={current()?.signature ?? "default"} options={playExamples(current()?.mode ?? "source").map(example => ({ value: example.id, label: example.title }))} onChange={value => { const mode = current()?.mode ?? "source"; const example = playExamples(mode).find(item => item.id === value); if (example) open({ kind: "play", mode, title: example.title, signature: example.id, example }); }}/>
+            <button class="subtle icon-button" aria-label={t("reset")} title={t("reset")} onClick={() => { editSource(current()?.example?.source ?? playExamples(current()?.mode ?? "source")[0]?.source ?? ""); setHtml(""); }}><RotateCcw size={16}/></button>
+            <StyledSelect class="evaluation-engine" label={t("evaluationEngine")} title={evaluationEngine() === "browser" ? t("evaluationBrowserHint") : t("evaluationEngine")}
+              value={evaluationEngine()} options={api()?.kind === "api" ? [{ value: "server", label: t("evaluationServer") }, { value: "browser", label: t("evaluationBrowser") }] : [{ value: "browser", label: t("evaluationBrowser") }]}
+              onChange={value => { setEvaluationEngine(value as "server" | "browser"); editSource(source()); }}/>
+            <button class="primary icon-button" disabled={busy() || (evaluationEngine() === "browser" && caseLoad()?.status !== "ready")} onClick={() => void evaluate()}><Play size={16} fill="currentColor"/>{busy() ? t("evaluating") : t("evaluate")}</button>
           </div></div>
-          <Show when={evaluationEngine() === "browser"}><p class="browser-capability">{t("evaluationBrowserHint")}</p></Show>
           <div class="play-grid" style={`grid-template-columns:${sourcePercent()}% 10px minmax(0, 1fr)`}><section class="pane"><div class="editor-pane-head"><h3><FileCode2 size={15}/>{t("source")}</h3></div><Show when={current()?.mode === "visual"} fallback={<SourceEditor value={source()} onChange={editSource} dialect={syntaxDialect()} theme={theme()} error={error()} diagnostics={diagnostics()} rootType={selected()?.inputType} modelTypes={editorTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction} onTypeJump={jumpToType}/>}><WysiwygEditor value={source()} onChange={editSource} dialect={syntaxDialect()} theme={theme()} diagnostics={diagnostics()} rootType={selected()?.inputType} modelTypes={editorTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction} onTypeJump={jumpToType} label={t}/></Show></section>
             <div class="splitter play-splitter" role="separator" aria-label="Resize template and preview" aria-orientation="vertical" onPointerDown={resizePlay}/>
             <section class="pane result"><h3><Sparkles size={15}/>{t("result")}</h3><iframe ref={element => previewFrame = element} onLoad={updatePreview} title={t("result")} sandbox="allow-same-origin" srcdoc={'<!doctype html><html><head><meta charset="utf-8"><style>html{font:15px/1.6 system-ui,sans-serif;background:#172332;color:#e9edf4}html[data-theme=light]{color-scheme:light;background:#f8f6f0;color:#273545}body{margin:24px}a{color:#8bd4df}html[data-theme=light] a{color:#116b79}table{border-collapse:collapse}td,th{border:1px solid currentColor;padding:.4em}</style></head><body></body></html>'}/></section></div>
@@ -772,5 +849,6 @@ export function App() {
         </div></Show>
       </section>
     </section>
+    </Show>
   </main>;
 }

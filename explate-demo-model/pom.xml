@@ -9,5 +9,6 @@
     <dependency><groupId>com.braintribe.gm</groupId><artifactId>root-model</artifactId><version>${V.com.braintribe.gm}</version></dependency>
     <dependency><groupId>com.braintribe.gm</groupId><artifactId>value-descriptor-model</artifactId><version>${V.com.braintribe.gm}</version></dependency>
     <dependency><groupId>com.braintribe.gm</groupId><artifactId>modeled-templates-model</artifactId><version>${V.com.braintribe.gm}</version></dependency>
+    <dependency><groupId>com.braintribe.gm</groupId><artifactId>resource-model</artifactId><version>${V.com.braintribe.gm}</version></dependency>
   </dependencies>
 </project>

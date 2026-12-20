@@ -1,6 +1,8 @@
 package dev.hiconic.explate.demo.wire.space;
 
 import java.math.BigDecimal;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
@@ -10,6 +12,8 @@ import java.util.Date;
 import java.util.Locale;
 
 import com.braintribe.model.meta.GmMetaModel;
+import com.braintribe.model.resource.Resource;
+import com.braintribe.model.meta.override.GmEntityTypeOverride;
 import com.braintribe.model.processing.meta.cmd.CmdResolver;
 import com.braintribe.model.processing.meta.cmd.CmdResolverImpl;
 import com.braintribe.model.processing.meta.oracle.BasicModelOracle;
@@ -26,7 +30,6 @@ import dev.hiconic.explate.demo.model.Order;
 import dev.hiconic.explate.demo.model.OrderLine;
 import dev.hiconic.explate.demo.model.OrderStatus;
 import dev.hiconic.explate.demo.model.TravelItinerary;
-import dev.hiconic.explate.demo.processing.GreetingEvaluator;
 import dev.hiconic.explate.model.ExplateLocalizedText;
 import dev.hiconic.template.api.TemplateFactories;
 import dev.hiconic.template.api.MemberFunctionTypes;
@@ -34,6 +37,7 @@ import dev.hiconic.template.model.core.MemberFunctionDefinition;
 import dev.hiconic.template.api.TemplateSyntaxDialect;
 import dev.hiconic.template.api.TemplateDefaults;
 import dev.hiconic.template.model.core.TemplateNode;
+import dev.hiconic.template.model.meta.PlateScriptDefinition;
 import hiconic.rx.module.api.wire.RxModuleContract;
 
 @Managed
@@ -46,19 +50,6 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
         CmdResolver inputCmd = CmdResolverImpl.create(new BasicModelOracle(Order.T.getModel().getMetaModel())).done();
         CmdResolver expertCmd = CmdResolverImpl.create(new BasicModelOracle(combinedExpertModel())).done();
         var modernFactory = TemplateFactories.html()
-                .derive(registry -> {
-                    registry.registerVdEvaluator(Greeting.T, new GreetingEvaluator());
-                    MemberFunctionDefinition summary = MemberFunctionDefinition.T.create();
-                    summary.setFunctionId("demo.order.summary"); summary.setName("summary");
-                    summary.setReceiverType(MemberFunctionTypes.exact(Order.T.getTypeSignature()));
-                    summary.setResultType(MemberFunctionTypes.exact("string"));
-                    summary.setParameters(List.of());
-                    summary.setReceiverProperty("receiver");
-                    summary.setDescription("A short label for an order, provided by the demo entity expert.");
-                    registry.registerMemberFunction(dev.hiconic.explate.demo.model.OrderSummary.T, summary,
-                            (context, call) -> com.braintribe.gm.model.reason.Maybe.complete(
-                                    "Order " + call.getReceiver().getNumber()));
-                })
                 .inputCmdResolver(inputCmd)
                 .expertCmdResolver(expertCmd)
                 .syntaxDialect(TemplateSyntaxDialect.MODERN);
@@ -94,6 +85,7 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                   <h1>Order ${input.number}</h1>
                   <p>${greeting(input.customer.firstName)}</p>
                   <p>${input.customer.address.street}, ${input.customer.address.city}</p>
+                  <p><img src="${input.logo.dataUrl()}" alt="Demo logo" width="48"></p>
                   <ul>
                     <li>%(forEach(const line in input.lines))</li>
                     <li>${line.quantity} × ${line.product}</li>
@@ -275,7 +267,31 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
         GmMetaModel model = GmMetaModel.T.create();
         model.setName("dev.hiconic.explate:demo-experts");
         model.setDependencies(List.of(TemplateNode.T.getModel().getMetaModel(), Greeting.T.getModel().getMetaModel()));
+        var oracle = new BasicModelOracle(model);
+        var greeting = PlateScriptDefinition.T.create();
+        greeting.setSource("\"Hello, \" + input.name + \"!\"");
+        addExpert(model, oracle, Greeting.T, greeting);
+        MemberFunctionDefinition summary = MemberFunctionDefinition.T.create();
+        summary.setFunctionId("demo.order.summary"); summary.setName("summary");
+        summary.setReceiverType(MemberFunctionTypes.exact(Order.T.getTypeSignature()));
+        summary.setResultType(MemberFunctionTypes.exact("string"));
+        summary.setParameters(List.of());
+        summary.setReceiverProperty("receiver");
+        summary.setDescription("A short label for an order, provided by the demo entity expert.");
+        summary.setSource("\"Order \" + input.receiver.number");
+        var member = PlateScriptDefinition.T.create();
+        member.setMember(summary);
+        addExpert(model, oracle, dev.hiconic.explate.demo.model.OrderSummary.T, member);
         return model;
+    }
+
+    private static void addExpert(GmMetaModel model, BasicModelOracle oracle,
+            com.braintribe.model.generic.reflection.EntityType<?> type, PlateScriptDefinition definition) {
+        var override = GmEntityTypeOverride.T.create();
+        override.setEntityType(oracle.findEntityTypeOracle(type).asGmEntityType());
+        override.setDeclaringModel(model);
+        override.getMetaData().add(definition);
+        model.getTypeOverrides().add(override);
     }
 
     private Order exampleOrder() {
@@ -306,6 +322,12 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
         order.setCustomer(customer);
         order.setLines(List.of(first, second));
         order.setTotal(new BigDecimal("23.00"));
+        byte[] logo = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"48\" height=\"48\"><rect width=\"48\" height=\"48\" rx=\"10\" fill=\"#2d8ab8\"/><text x=\"24\" y=\"32\" text-anchor=\"middle\" font-size=\"23\" fill=\"white\">E</text></svg>".getBytes(StandardCharsets.UTF_8);
+        Resource resource = Resource.createTransient(() -> new ByteArrayInputStream(logo));
+        resource.setName("explate-demo-logo.svg");
+        resource.setMimeType("image/svg+xml");
+        resource.setFileSize((long) logo.length);
+        order.setLogo(resource);
         return order;
     }
 }

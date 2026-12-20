@@ -1,6 +1,8 @@
-import { evaluateTemplate, parseTemplate, validateExpression, type PlateReason, type PlateTypeCatalog } from "@dev.hiconic/platescript";
-import type { ExplateEnumConstant, ExplateProperty, ExplateType, ExplateUseCase } from "@dev.hiconic/explate_explate-api-model";
-import type { ExplateDiagnostic } from "./api";
+import { evaluateTemplateAsync, expandHtmlStructure, parseTemplate, validateExpression, type PlateFunction, type PlateReason, type PlateTypeCatalog } from "@dev.hiconic/platescript";
+import type { ExplateCaseEnvelope, ExplateEnumConstant, ExplateFunction, ExplateProperty, ExplateType, ExplateUseCase } from "@dev.hiconic/explate_explate-api-model";
+import type { ExplateCaseSource, ExplateDiagnostic } from "./api";
+import { hc } from "@dev.hiconic/hc-js-base";
+import { TransientSource } from "@dev.hiconic/gm_transient-resource-model";
 
 export type BrowserResult = { html?: string; diagnostics: ExplateDiagnostic[]; reason?: string };
 
@@ -44,22 +46,86 @@ function diagnostics(reasons: PlateReason[]): ExplateDiagnostic[] {
   return reasons.map(reason => ({ from: reason.range.from, to: reason.range.to, message: `${reason.type}: ${reason.text}` }));
 }
 
-export function evaluateInBrowser(source: string, useCase: ExplateUseCase, types: ExplateType[],
-  validateOnly = false, dialect: "classic" | "modern" = "modern"): BrowserResult {
+export async function evaluateInBrowser(source: string, useCase: ExplateUseCase, types: ExplateType[],
+  validateOnly = false, dialect: "classic" | "modern" = "modern", availableFunctions: ExplateFunction[] = [],
+  envelope?: ExplateCaseEnvelope, caseSource?: ExplateCaseSource): Promise<BrowserResult> {
   if (dialect !== "modern") return { diagnostics: [], reason: "Browser evaluation supports modern PlateScript only; use server evaluation for classic syntax" };
   if (!types.some(type => type.signature === useCase.inputType))
-    return { diagnostics: [], reason: "Input model is still loading; retry browser evaluation shortly" };
-  const parsed = parseTemplate(source);
+    return { diagnostics: [], reason: `Input type ${useCase.inputType} is unavailable in the browser model catalog` };
+  const parsed = parseTemplate(expandHtmlStructure(source));
   if (parsed.reasons.length) return { diagnostics: diagnostics(parsed.reasons), reason: parsed.reasons[0].text };
   const model = catalog(types);
-  const validation = parsed.value!.segments.flatMap(segment => segment.kind === "text" ? []
+  const validation = parsed.value!.segments.flatMap(segment => segment.kind === "text" || segment.kind === "instruction" ? []
     : validateExpression(segment.expression, useCase.inputType, model));
   if (validation.length) return { diagnostics: diagnostics(validation), reason: validation[0].text };
   if (validateOnly) return { diagnostics: [] };
   try {
-    const input = exampleInput(useCase.exampleInput ?? "null");
-    const evaluated = evaluateTemplate(parsed.value!, { input, inputType: useCase.inputType, types: model,
+    const input = envelope?.exampleInput ?? exampleInput(useCase.exampleInput ?? "null");
+    const resourceKeys = new WeakMap<object, string>();
+    const dataUrls = new Map<string, Promise<string>>();
+    for (const entry of envelope?.resources ?? []) if (entry.resource) resourceKeys.set(entry.resource, entry.key);
+    const reflected = new Map(types.map(type => [type.signature, type]));
+    const readProperty = (owner: unknown, name: string): unknown => {
+      const object = owner as Record<string, unknown>;
+      const value = object[name];
+      const signature = object.__plateType ?? (typeof object.entityType === "function"
+        ? (object.entityType() as { getTypeSignature(): string }).getTypeSignature() : "");
+      const type = reflected.get(String(signature)) ?? (owner === input ? reflected.get(useCase.inputType) : undefined);
+      const property = Array.from(type?.properties as Iterable<ExplateProperty> ?? []).find(item => item.name === name);
+      if (property?.typeSignature.startsWith("set<") && Array.isArray(value)) return object[name] = new Set(value);
+      if (property?.typeSignature.startsWith("map<") && value && typeof value === "object" && !Array.isArray(value)
+        && !(value instanceof Map)) return object[name] = new Map(Object.entries(value));
+      const date = value instanceof Date ? value
+        : value && typeof (value as { toJsDate?: unknown }).toJsDate === "function"
+          ? (value as { toJsDate(): Date }).toJsDate() : undefined;
+      if (!date) return value;
+      if (!property?.storageTypeSignature || !property.typeSignature.startsWith("dev.hiconic.temporal.model.")) return date;
+      return { __plateType: property.typeSignature, value: date,
+        zoneId: property.timeZoneless ? undefined : useCase.defaultZoneId ?? "UTC" };
+    };
+    const functions: PlateFunction[] = availableFunctions.filter(item => item.implementationSource).map(item => ({
+      name: item.name, receiverType: item.kind === "member" ? item.receiverType ?? undefined : undefined,
+      parameters: Array.from(item.positionalArguments ?? []),
+      parameterTypes: Array.from(item.positionalArguments ?? []).map(name =>
+        Array.from(item.arguments_ as Iterable<ExplateProperty> ?? []).find(argument => argument.name === name)?.typeSignature ?? "object"),
+      resultType: item.resultType ?? undefined, operator: item.operatorSymbol ?? undefined,
+      kind: item.kind === "instruction" ? "instruction" : "function", source: item.implementationSource!
+    }));
+    const evaluated = await evaluateTemplateAsync(parsed.value!, { input, inputType: useCase.inputType, types: model,
+      functions,
       locale: useCase.defaultLocale ?? undefined, zone: useCase.defaultZoneId ?? undefined,
+      datePattern: useCase.defaultDatePattern ?? undefined,
+      temporalDatePattern: useCase.defaultTemporalDatePattern ?? undefined,
+      temporalTimePattern: useCase.defaultTemporalTimePattern ?? undefined,
+      temporalDateTimePattern: useCase.defaultTemporalDateTimePattern ?? undefined,
+      numberPattern: useCase.defaultNumberPattern ?? undefined,
+      readProperty,
+      resourceDataUrl: resource => {
+        if (!caseSource || !resource || typeof resource !== "object") throw new Error("No resource source is available");
+        const key = resourceKeys.get(resource);
+        if (!key) throw new Error("Resource is not part of the selected Explate case");
+        let pending = dataUrls.get(key);
+        if (!pending) {
+          pending = (async () => {
+            const resourceSource = (resource as { resourceSource?: unknown }).resourceSource;
+            const blob = caseSource.kind === "api" && resourceSource && TransientSource.isInstance(resourceSource)
+              ? hc.resources.hasBlob(resourceSource as TransientSource)
+              : await caseSource.resource(useCase.useCaseId, key);
+            if (blob.size > 16 * 1024 * 1024) throw new Error("Resource is too large for a data URL (limit: 16 MiB)");
+            const mime = (resource as { mimeType?: string }).mimeType || blob.type || "application/octet-stream";
+            if (!/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/.test(mime))
+              throw new Error("Resource dataUrl() requires a valid MIME type without parameters");
+            return new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onerror = () => reject(reader.error ?? new Error("Could not read Explate resource"));
+              reader.onload = () => resolve(String(reader.result));
+              reader.readAsDataURL(new Blob([blob], { type: mime }));
+            });
+          })();
+          dataUrls.set(key, pending);
+        }
+        return pending;
+      },
       projectTemporal: (original, shifted) => ({ ...(original as Record<string, unknown>), value: shifted }) }, "html");
     return evaluated.reasons.length ? { diagnostics: diagnostics(evaluated.reasons), reason: evaluated.reasons[0].text }
       : { html: evaluated.value, diagnostics: [] };

@@ -10,7 +10,16 @@ if (result.reasons.length) console.error(result.reasons);
 else console.log(result.value);
 ```
 
-The parser and evaluator expose `PlateParseTask` and `PlateEvaluationTask`. Call `step(budget)` repeatedly to process large templates in browser computation slices. Source ranges use UTF-16 offsets, matching browser editors. The parser accepts property paths, calls, typed literals, operators, and conditionals. It reports unsupported structural instructions as parse reasons.
+The parser and synchronous evaluator expose `PlateParseTask` and `PlateEvaluationTask`. Call `step(budget)` repeatedly to process ordinary templates in browser computation slices. `evaluateTemplateAsync` evaluates templates whose members wait for resources. `PlateExpressionContinuation` owns explicit expression frames, so a resolved effect resumes its caller without replaying earlier calls. Source ranges use UTF-16 offsets, matching browser editors.
+
+```ts
+import { evaluateTemplateAsync } from "@dev.hiconic/platescript";
+
+const result = await evaluateTemplateAsync('<img src="${input.logo.dataUrl()}">', {
+  input: { logo },
+  resourceDataUrl: async resource => readResourceAsDataUrl(resource)
+}, "html");
+```
 
 Functions can use PlateScript source instead of a native TypeScript callback. The same body shape is used by Java's `registerPlateScriptFunction`, `registerPlateScriptInstruction`, and source-backed member registrations: `input` is the modeled invocation, including its `receiver` and named arguments. A member may also bind an operator. For example:
 
@@ -22,7 +31,7 @@ const functions = [{
 evaluateTemplate('${input.name.decorate("?")}', { input: { name: "Ada" }, functions });
 ```
 
-Source-defined output actions can call `emit(value)` from a silent `%{...}` expression. Structural `%(...)` instructions and their blocks are not yet handled by this TypeScript parser.
+Source-defined output actions can call `emit(value)` from a silent `%{...}` expression. Structural `%(...)` instructions can repeat or conditionally render template content; HTML list and table steering elements are promoted from pseudo items and rows before evaluation.
 
 Functions can also be declared in PlateScript itself. `this` makes a function a member; `operator` binds an existing operator spelling to that member. The final expression in the body supplies the result.
 
@@ -35,10 +44,10 @@ ${"Ada".decorate("!")}
 ${2 + 3}
 ```
 
-PlateScript bodies in TypeScript support `let`, `const`, assignment, lexical blocks, `if`, `for`, `while`, `repeat`, `switch`, `break`, and `continue`. Like Java, a block returns its final expression; control statements themselves return no value. Structural template instructions using `%(...)` remain outside this parser's scope.
+PlateScript bodies in TypeScript support `let`, `const`, assignment, lexical blocks, `if`, `for`, `while`, `repeat`, `switch`, `break`, and `continue`. Like Java, a block returns its final expression; control statements themselves return no value.
 
 A registry may pass `content: parseExpression(source).value` instead of `source`. The evaluator then uses that expression model directly. For an instruction, `content` may also be a parsed `PlateTemplate`; its text and output expressions are written to the caller's sink. This is the lower-level execution path that source parsing feeds. Value functions and members require expression content.
 
 `evaluateTemplate(..., "html")` escapes expression output. `evaluateHtmlDom` instead evaluates text nodes and attributes on a cloned DOM tree. The included demo evaluates an actual hiconic.js `Resource` model instance and builds to static files with `npm run demo:build`.
 
-Current scope is PlateScript expressions, control flow, and interpolation. Structural template instructions and structural HTML/WYSIWYG loops are still to be ported before it can replace the Java evaluator. The demo intentionally exposes only the supported subset.
+The HTML DOM front end supports structural list and table loops. Java remains responsible for Word documents. Explate supplies `resourceDataUrl` from its case resource index, using Web-RPC or ZIP bytes. A future durable process runtime would additionally need modeled, serializable frame values and stable references to the code and data versions.

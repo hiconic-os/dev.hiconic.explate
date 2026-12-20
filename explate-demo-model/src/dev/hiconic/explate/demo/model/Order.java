@@ -4,6 +4,7 @@ import com.braintribe.model.generic.GenericEntity;
 import com.braintribe.model.generic.reflection.EntityType;
 import com.braintribe.model.generic.reflection.EntityTypes;
 import com.braintribe.model.generic.annotation.meta.Description;
+import com.braintribe.model.resource.Resource;
 
 @Description("A purchase order with a customer and multiple lines. Use it to explore nested paths and loops.")
 public interface Order extends GenericEntity {
@@ -25,5 +26,9 @@ public interface Order extends GenericEntity {
 
     java.math.BigDecimal getTotal();
     void setTotal(java.math.BigDecimal total);
+
+    @Description("A small logo resource; in a browser template, input.logo.dataUrl() waits for its bytes.")
+    Resource getLogo();
+    void setLogo(Resource logo);
 
 }

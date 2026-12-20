@@ -79,6 +79,20 @@ export function detectLanguage(): Language {
   return browser in languages ? browser as Language : "en";
 }
 export function translate(language: Language, key: string): string {
+  if (key === "language") return { de: "Sprache", en: "Language", pt: "Idioma", ru: "Язык", it: "Lingua", fr: "Langue", sk: "Jazyk", es: "Idioma" }[language];
+  if (["caseLibrary", "openCase", "backToCases", "noCases"].includes(key)) {
+    const labels: Record<Language, [string, string, string, string]> = {
+      de: ["Anwendungsfälle", "Öffnen", "Alle Fälle", "Noch keine Anwendungsfälle geladen"],
+      en: ["Use cases", "Open", "All cases", "No use cases loaded yet"],
+      pt: ["Casos de uso", "Abrir", "Todos os casos", "Nenhum caso carregado"],
+      ru: ["Сценарии", "Открыть", "Все сценарии", "Сценарии ещё не загружены"],
+      it: ["Casi d'uso", "Apri", "Tutti i casi", "Nessun caso caricato"],
+      fr: ["Cas d'usage", "Ouvrir", "Tous les cas", "Aucun cas chargé"],
+      sk: ["Prípady použitia", "Otvoriť", "Všetky prípady", "Zatiaľ nie sú načítané prípady"],
+      es: ["Casos de uso", "Abrir", "Todos los casos", "Aún no hay casos cargados"]
+    };
+    return labels[language][["caseLibrary", "openCase", "backToCases", "noCases"].indexOf(key)];
+  }
   if (["openArchive", "loadingArchive", "downloadArchive", "downloadAllArchives", "serverSource"].includes(key)) {
     const labels: Record<Language, [string, string, string, string, string]> = {
       de: ["Fallpaket öffnen", "Fallpaket wird geladen…", "Fallpaket herunterladen", "Alle Fälle herunterladen", "Zum Server"],

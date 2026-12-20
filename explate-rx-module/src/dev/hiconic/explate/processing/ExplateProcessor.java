@@ -8,6 +8,9 @@ import java.util.Locale;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.ArrayDeque;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.Collection;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -27,6 +30,9 @@ import com.braintribe.gm.model.reason.essential.NotFound;
 import com.braintribe.gm.model.reason.essential.ParseError;
 import com.braintribe.logging.Logger;
 import com.braintribe.model.generic.GMF;
+import com.braintribe.model.generic.GenericEntity;
+import com.braintribe.model.generic.reflection.Property;
+import com.braintribe.model.resource.Resource;
 import com.braintribe.model.generic.reflection.CollectionType;
 import com.braintribe.model.generic.reflection.EntityType;
 import com.braintribe.model.generic.reflection.EnumType;
@@ -51,6 +57,8 @@ import dev.hiconic.explate.api.ExplateRegistry;
 import dev.hiconic.explate.api.ExplateFunctionHelp;
 import dev.hiconic.explate.api.ExplateUseCaseDefinition;
 import dev.hiconic.explate.model.ExplateCatalog;
+import dev.hiconic.explate.model.ExplateCaseEnvelope;
+import dev.hiconic.explate.model.ExplateResourceEntry;
 import dev.hiconic.explate.model.ExplateArchive;
 import dev.hiconic.explate.model.ExplateDocumentResult;
 import dev.hiconic.explate.model.ExplateEnumConstant;
@@ -67,6 +75,8 @@ import dev.hiconic.explate.model.api.ValidateExplateHtml;
 import dev.hiconic.explate.model.api.EvaluateExplateDocument;
 import dev.hiconic.explate.model.api.ExplateRequest;
 import dev.hiconic.explate.model.api.GetExplateCatalog;
+import dev.hiconic.explate.model.api.GetExplateCaseEnvelope;
+import dev.hiconic.explate.model.api.GetExplateCaseResource;
 import dev.hiconic.explate.model.api.GetExplateArchive;
 import dev.hiconic.explate.model.api.GetExplateModels;
 import dev.hiconic.explate.model.api.GetExplateFunctions;
@@ -127,6 +137,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
                             (first, second) -> first));
     private final ExplateRegistry registry;
     private final java.util.concurrent.ConcurrentMap<String, ExplateModels> modelSnapshots = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentMap<String, ExplateCaseEnvelope> caseSnapshots = new java.util.concurrent.ConcurrentHashMap<>();
 
     public ExplateProcessor(ExplateRegistry registry) {
         this.registry = registry;
@@ -135,6 +146,8 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
     @Override
     protected void configureDispatching(DispatchConfiguration<ExplateRequest, Object> dispatching) {
         dispatching.register(GetExplateCatalog.T, this::catalog);
+        dispatching.register(GetExplateCaseEnvelope.T, this::caseEnvelope);
+        dispatching.register(GetExplateCaseResource.T, this::caseResource);
         dispatching.register(GetExplateArchive.T, this::archive);
         dispatching.register(GetExplateModels.T, this::models);
         dispatching.register(GetExplateType.T, this::type);
@@ -167,6 +180,65 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         return result;
     }
 
+    private ExplateCaseEnvelope caseEnvelope(ServiceRequestContext context, GetExplateCaseEnvelope request) {
+        ExplateUseCaseDefinition definition = requireCase(request.getUseCaseId());
+        return caseSnapshots.computeIfAbsent(definition.id(), ignored -> buildCaseEnvelope(context, definition));
+    }
+
+    private ExplateCaseEnvelope buildCaseEnvelope(ServiceRequestContext context, ExplateUseCaseDefinition definition) {
+        ExplateCaseEnvelope result = ExplateCaseEnvelope.T.create();
+        result.setUseCase(summarize(definition));
+        GenericEntity input = definition.exampleInput().get();
+        result.setExampleInput(input);
+        GetExplateFunctions getFunctions = GetExplateFunctions.T.create();
+        getFunctions.setUseCaseId(definition.id());
+        result.setFunctions(functions(context, getFunctions));
+        List<Resource> resources = new ArrayList<>();
+        collectResources(input, new IdentityHashMap<>(), resources);
+        List<ExplateResourceEntry> index = new ArrayList<>();
+        for (int i = 0; i < resources.size(); i++) {
+            Resource resource = resources.get(i);
+            ExplateResourceEntry entry = ExplateResourceEntry.T.create();
+            entry.setKey("r" + (i + 1) + "-" + safeResourceName(resource.getName()));
+            entry.setResource(resource);
+            index.add(entry);
+        }
+        result.setResources(index);
+        return result;
+    }
+
+    private Resource caseResource(ServiceRequestContext context, GetExplateCaseResource request) {
+        GetExplateCaseEnvelope envelopeRequest = GetExplateCaseEnvelope.T.create();
+        envelopeRequest.setUseCaseId(request.getUseCaseId());
+        ExplateCaseEnvelope envelope = caseEnvelope(context, envelopeRequest);
+        Resource source = envelope.getResources().stream().filter(entry -> entry.getKey().equals(request.getKey()))
+                .map(ExplateResourceEntry::getResource).findFirst()
+                .orElseThrow(() -> notFound("Unknown Explate resource key: " + request.getKey()));
+        Resource response = Resource.createTransient(source::openStream);
+        response.setName(source.getName());
+        response.setMimeType(source.getMimeType());
+        response.setFileSize(source.getFileSize());
+        return response;
+    }
+
+    private static String safeResourceName(String name) {
+        String safe = name == null ? "resource" : name.replaceAll("[^A-Za-z0-9._-]", "-");
+        return safe.isBlank() || safe.equals(".") || safe.equals("..") ? "resource" : safe;
+    }
+
+    private static void collectResources(Object value, IdentityHashMap<Object, Boolean> visited, List<Resource> result) {
+        if (value == null || visited.put(value, Boolean.TRUE) != null) return;
+        if (value instanceof Resource resource) { result.add(resource); return; }
+        if (value instanceof GenericEntity entity) {
+            for (Property property : entity.entityType().getProperties())
+                collectResources(property.get(entity), visited, result);
+        } else if (value instanceof Map<?, ?> map) {
+            map.forEach((key, item) -> { collectResources(key, visited, result); collectResources(item, visited, result); });
+        } else if (value instanceof Collection<?> collection) {
+            collection.forEach(item -> collectResources(item, visited, result));
+        }
+    }
+
     private ExplateArchive archive(ServiceRequestContext context, GetExplateArchive request) {
         List<String> ids = request.getUseCaseIds() == null || request.getUseCaseIds().isEmpty()
                 ? registry.all().stream().map(ExplateUseCaseDefinition::id).toList()
@@ -174,7 +246,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         if (ids.isEmpty()) throw notFound("No Explate use cases are registered");
         JsonStreamMarshaller json = new JsonStreamMarshaller();
         try (ByteArrayOutputStream bytes = new ByteArrayOutputStream(); ZipOutputStream zip = new ZipOutputStream(bytes, StandardCharsets.UTF_8)) {
-            String manifest = "{\"formatVersion\":1,\"caseIds\":[" + ids.stream().map(id -> "\"" + id + "\"")
+            String manifest = "{\"formatVersion\":2,\"caseIds\":[" + ids.stream().map(id -> "\"" + id + "\"")
                     .collect(Collectors.joining(",")) + "]}";
             archiveEntry(zip, "manifest.json", manifest);
             for (String id : ids) {
@@ -184,9 +256,15 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
                 ExplateModels models = models(context, getModels);
                 archiveEntry(zip, prefix + "models/input.json", json.encode(models.getInputModel()));
                 archiveEntry(zip, prefix + "models/instructions.json", json.encode(models.getInstructionModel()));
-                archiveEntry(zip, prefix + "definition.json", json.encode(summarize(definition)));
-                GetExplateFunctions getFunctions = GetExplateFunctions.T.create(); getFunctions.setUseCaseId(id);
-                archiveEntry(zip, prefix + "functions.json", json.encode(functions(context, getFunctions)));
+                GetExplateCaseEnvelope getEnvelope = GetExplateCaseEnvelope.T.create(); getEnvelope.setUseCaseId(id);
+                ExplateCaseEnvelope envelope = caseEnvelope(context, getEnvelope);
+                archiveEntry(zip, prefix + "envelope.json", json.encode(envelope));
+                for (ExplateResourceEntry entry : envelope.getResources()) {
+                    zip.putNextEntry(new ZipEntry(prefix + "resources/" + entry.getKey()));
+                    try (var stream = entry.getResource().openStream()) { stream.transferTo(zip); }
+                    zip.closeEntry();
+                }
+                archiveEntry(zip, prefix + "definition.json", json.encode(envelope.getUseCase()));
                 archiveEntry(zip, prefix + "types.json", json.encode(archiveTypes(context, definition)));
             }
             zip.finish();
@@ -368,6 +446,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
 		result.setResultType(resultType == null ? memberPattern(definition.getResultType()) : resultType.getTypeSignature());
 		result.setOperatorSymbol(definition.getOperator());
 		result.setDescription(definition.getDescription());
+		result.setImplementationSource(definition.getSource());
 		List<String> categories = memberCategories(definition);
 		result.setCategory(categories.getFirst());
 		result.setCategories(categories);
@@ -475,6 +554,14 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         result.forEach(item -> unique.put(item.getKind() + ":" + item.getTypeSignature() + ":" + item.getName()
                 + ":" + item.getOperatorSymbol(), item));
         java.util.List<ExplateFunction> deduplicated = new java.util.ArrayList<>(unique.values());
+		var portable = experts.plateScriptImplementations().stream()
+				.filter(implementation -> implementation.source() != null)
+				.collect(Collectors.toMap(implementation -> implementation.invocationType().getTypeSignature(),
+						implementation -> implementation.source(), (first, second) -> second));
+		deduplicated.forEach(item -> {
+			if (item.getImplementationSource() == null)
+				item.setImplementationSource(portable.get(item.getTypeSignature()));
+		});
         deduplicated.sort(Comparator.comparing(ExplateFunction::getName));
         ExplateFunctions functions = ExplateFunctions.T.create();
         functions.setFunctions(deduplicated);

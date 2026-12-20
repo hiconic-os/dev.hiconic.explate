@@ -17,6 +17,18 @@ model/contribution. A contributor registers a use case through the RX contract;
 modeled configuration can later feed the same registry without changing the
 catalog API.
 
+The API and offline ZIP load models first, then one case envelope containing
+the example graph, functions, and resource index. Index entries refer to the
+same `Resource` instances as the example graph. Browser expression evaluation
+uses explicit continuation frames; `dataUrl()` waits for resource bytes from
+Web-RPC or the ZIP and resumes the expression without rerunning prior effects.
+The ZIP is format version 2 and keeps human-readable JSON plus resources under
+`cases/<id>/resources/<key>`.
+
+For a public, serverless edition, the webapp can package a curated set of
+exported demo cases as static HTTP resources. See
+[`explate-webapp/STATIC_SITE.md`](explate-webapp/STATIC_SITE.md).
+
 ## Local demo
 
 Build the artifacts with `hc install` in dependency order, ending with

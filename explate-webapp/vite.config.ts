@@ -20,6 +20,8 @@ export default defineConfig(({ command }) => {
       "@dev.hiconic/hc-js-base": fromHere("node_modules/@dev.hiconic/hc-js-base/dist/hc-js-base.js"),
       "@dev.hiconic/gm_gm-core-api": fromHere("node_modules/@dev.hiconic/gm_gm-core-api/dist/gm-core-api.js"),
       "@dev.hiconic/gm_root-model": fromHere("node_modules/@dev.hiconic/gm_root-model/dist/root-model.js"),
+      "@dev.hiconic/gm_resource-model": fromHere("node_modules/@dev.hiconic/gm_resource-model/dist/resource-model.js"),
+      "@dev.hiconic/gm_transient-resource-model": fromHere("node_modules/@dev.hiconic/gm_transient-resource-model/dist/transient-resource-model.js"),
       "@dev.hiconic/gm_meta-model": fromHere("node_modules/@dev.hiconic/gm_meta-model/dist/meta-model.js"),
       "@dev.hiconic/gm_meta-data-model": fromHere("node_modules/@dev.hiconic/gm_meta-data-model/dist/meta-data-model.js"),
       "@dev.hiconic/gm_service-api-model": fromHere("node_modules/@dev.hiconic/gm_service-api-model/dist/service-api-model.js"),
