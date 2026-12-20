@@ -272,7 +272,7 @@ const modernMessages: Partial<Record<Language, Record<string, string>>> = {
     functionClassicNote: "This catalog entry still shows the classic spelling. Try it in its own classic syntax tab; the modern guide shows the new forms.",
     modernGuideEscapes: "In modern syntax, ${...} writes a value, %{...} runs a silent language block, and %(...) starts a template instruction. A template instruction encloses surrounding document content up to %(end).",
     modernGuideExpressions: "Within ${…}, statements share a local scope; the last expression supplies the output value. Nested {…} remains available for an explicit inner block. Functions use parentheses and operators combine values.",
-    modernGuideInstructions: "Template instructions still control the surrounding document. In modern syntax, function-like calls use camelCase, for example %(forEach(const line in input.lines)). The matching %(end) closes the template section. Use %(const name = ...) when a value must remain available to later template sections; local bindings and collection edits belong in language blocks.",
+    modernGuideInstructions: "Template instructions still control the surrounding document. In modern syntax, the collection loop uses %(foreach (const line of input.lines)). The matching %(end) closes the template section. Use %(const name = ...) when a value must remain available to later template sections; local bindings and collection edits belong in language blocks.",
     modernGuideFlow: "A language loop runs inside %{...} and can emit values explicitly. A template instruction repeats existing HTML or Word structure between its opening and %(end).",
   },
   de: {
@@ -280,7 +280,7 @@ const modernMessages: Partial<Record<Language, Record<string, string>>> = {
     functionClassicNote: "Dieser Katalogeintrag zeigt noch die bisherige Schreibweise. Er wird in einem eigenen Tab damit ausprobiert; die neue Form steht in der Anleitung.",
     modernGuideEscapes: "In der neuen Syntax schreibt ${...} einen Wert, %{...} führt einen stillen Sprachblock aus und %(...) beginnt eine Template-Anweisung. Eine Template-Anweisung umfasst den umgebenden Dokumentinhalt bis %(end).",
     modernGuideExpressions: "Innerhalb von ${…} teilen sich Anweisungen einen lokalen Scope; der letzte Ausdruck liefert den Ausgabewert. {…} bleibt für einen ausdrücklich verschachtelten Block verfügbar. Funktionen nutzen Klammern, Operatoren verknüpfen Werte.",
-    modernGuideInstructions: "Template-Anweisungen steuern weiterhin das umgebende Dokument. In der neuen Syntax verwenden ihre Aufrufe camelCase, zum Beispiel %(forEach(const line in input.lines)). %(end) schließt den Template-Abschnitt. %(const name = ...) ist für Werte gedacht, die spätere Template-Abschnitte brauchen; lokale Bindungen und Collection-Änderungen gehören in Sprachblöcke.",
+    modernGuideInstructions: "Template-Anweisungen steuern weiterhin das umgebende Dokument. In der neuen Syntax nutzt die Collection-Schleife %(foreach (const line of input.lines)). %(end) schließt den Template-Abschnitt. %(const name = ...) ist für Werte gedacht, die spätere Template-Abschnitte brauchen; lokale Bindungen und Collection-Änderungen gehören in Sprachblöcke.",
     modernGuideFlow: "Eine Sprachschleife läuft in %{...} und kann Werte ausdrücklich ausgeben. Eine Template-Anweisung wiederholt die vorhandene HTML- oder Word-Struktur bis %(end).",
   },
   pt: {
@@ -288,7 +288,7 @@ const modernMessages: Partial<Record<Language, Record<string, string>>> = {
     functionClassicNote: "Esta entrada ainda usa a sintaxe clássica. Experimente-a num separador próprio; o guia mostra as formas novas.",
     modernGuideEscapes: "Na sintaxe nova, ${...} escreve um valor, %{...} executa um bloco silencioso e %(...) inicia uma instrução de modelo. As instruções clássicas continuam disponíveis.",
     modernGuideExpressions: "Em ${…}, as instruções partilham um âmbito local; a última expressão fornece o valor de saída. {…} continua disponível para um bloco interno explícito. Funções usam parênteses e operadores combinam valores.",
-    modernGuideInstructions: "As instruções controlam o documento. Na sintaxe nova, as chamadas usam camelCase, por exemplo %(forEach(const line in input.lines)). %(end) fecha a secção.",
+    modernGuideInstructions: "As instruções controlam o documento. Na sintaxe nova, o ciclo de coleção usa %(foreach (const line of input.lines)). %(end) fecha a secção.",
     modernGuideFlow: "Um ciclo da linguagem corre em %{...} e pode emitir valores. Uma instrução repete a estrutura HTML ou Word existente até %(end).",
   },
   ru: {
@@ -296,7 +296,7 @@ const modernMessages: Partial<Record<Language, Record<string, string>>> = {
     functionClassicNote: "Эта запись пока использует старый синтаксис. Откройте её в отдельной вкладке; новые формы показаны в руководстве.",
     modernGuideEscapes: "В новом синтаксисе ${...} выводит значение, %{...} выполняет блок без вывода, а %(...) начинает инструкцию шаблона. Старые инструкции остаются доступны.",
     modernGuideExpressions: "Внутри ${…} операторы разделяют локальную область видимости; последнее выражение задаёт выводимое значение. {…} остаётся доступным для явного вложенного блока. Функции используют скобки и операторы.",
-    modernGuideInstructions: "Инструкции управляют документом. Новые вызовы используют camelCase, например %(forEach(const line in input.lines)). %(end) закрывает секцию.",
+    modernGuideInstructions: "Инструкции управляют документом. Цикл коллекции использует %(foreach (const line of input.lines)). %(end) закрывает секцию.",
     modernGuideFlow: "Цикл языка выполняется в %{...} и может явно выводить значения. Инструкция повторяет структуру HTML или Word до %(end).",
   },
   it: {
@@ -304,7 +304,7 @@ const modernMessages: Partial<Record<Language, Record<string, string>>> = {
     functionClassicNote: "Questa voce usa ancora la sintassi classica. Provala in una scheda dedicata; la guida mostra le forme nuove.",
     modernGuideEscapes: "Nella nuova sintassi ${...} scrive un valore, %{...} esegue un blocco silenzioso e %(...) avvia un'istruzione del template. Le istruzioni classiche restano disponibili.",
     modernGuideExpressions: "In ${…}, le istruzioni condividono un ambito locale; l’ultima espressione fornisce il valore di output. {…} resta disponibile per un blocco interno esplicito. Le funzioni usano parentesi e operatori.",
-    modernGuideInstructions: "Le istruzioni controllano il documento. Le nuove chiamate usano camelCase, per esempio %(forEach(const line in input.lines)). %(end) chiude la sezione.",
+    modernGuideInstructions: "Le istruzioni controllano il documento. Il ciclo della collezione usa %(foreach (const line of input.lines)). %(end) chiude la sezione.",
     modernGuideFlow: "Un ciclo del linguaggio gira in %{...} e può emettere valori. Un'istruzione ripete la struttura HTML o Word fino a %(end).",
   },
   fr: {
@@ -312,7 +312,7 @@ const modernMessages: Partial<Record<Language, Record<string, string>>> = {
     functionClassicNote: "Cette entrée utilise encore l'ancienne syntaxe. Essayez-la dans un onglet dédié ; le guide présente les nouvelles formes.",
     modernGuideEscapes: "Dans la nouvelle syntaxe, ${...} écrit une valeur, %{...} exécute un bloc silencieux et %(...) ouvre une instruction de modèle. Les anciennes instructions restent disponibles.",
     modernGuideExpressions: "Dans ${…}, les instructions partagent une portée locale ; la dernière expression fournit la valeur à afficher. {…} reste disponible pour un bloc interne explicite. Les fonctions utilisent parenthèses et opérateurs.",
-    modernGuideInstructions: "Les instructions contrôlent le document. Les nouveaux appels utilisent camelCase, par exemple %(forEach(const line in input.lines)). %(end) ferme la section.",
+    modernGuideInstructions: "Les instructions contrôlent le document. Les nouveaux appels utilisent camelCase, par exemple %(foreach (const line of input.lines)). %(end) ferme la section.",
     modernGuideFlow: "Une boucle du langage s'exécute dans %{...} et peut émettre des valeurs. Une instruction répète la structure HTML ou Word jusqu'à %(end).",
   },
   sk: {
@@ -320,7 +320,7 @@ const modernMessages: Partial<Record<Language, Record<string, string>>> = {
     functionClassicNote: "Táto položka ešte používa starú syntax. Vyskúšajte ju na samostatnej karte; nové tvary sú v návode.",
     modernGuideEscapes: "V novej syntaxi ${...} vypíše hodnotu, %{...} vykoná tichý blok a %(...) začne inštrukciu šablóny. Staré inštrukcie zostávajú dostupné.",
     modernGuideExpressions: "V ${…} príkazy zdieľajú lokálny rozsah; posledný výraz určuje výstupnú hodnotu. {…} zostáva k dispozícii pre explicitný vnorený blok. Funkcie používajú zátvorky a operátory.",
-    modernGuideInstructions: "Inštrukcie riadia dokument. Nové volania používajú camelCase, napríklad %(forEach(const line in input.lines)). %(end) uzavrie sekciu.",
+    modernGuideInstructions: "Inštrukcie riadia dokument. Cyklus kolekcie používa %(foreach (const line of input.lines)). %(end) uzavrie sekciu.",
     modernGuideFlow: "Cyklus jazyka beží v %{...} a môže vypisovať hodnoty. Inštrukcia opakuje štruktúru HTML alebo Word až po %(end).",
   },
   es: {
@@ -328,7 +328,7 @@ const modernMessages: Partial<Record<Language, Record<string, string>>> = {
     functionClassicNote: "Esta entrada todavía usa la sintaxis clásica. Pruébala en una pestaña propia; la guía muestra las formas nuevas.",
     modernGuideEscapes: "En la nueva sintaxis, ${...} escribe un valor, %{...} ejecuta un bloque silencioso y %(...) inicia una instrucción de plantilla. Las instrucciones clásicas siguen disponibles.",
     modernGuideExpressions: "Dentro de ${…}, las instrucciones comparten un ámbito local; la última expresión aporta el valor de salida. {…} sigue disponible para un bloque interno explícito. Las funciones usan paréntesis y operadores.",
-    modernGuideInstructions: "Las instrucciones controlan el documento. Las llamadas nuevas usan camelCase, por ejemplo %(forEach(const line in input.lines)). %(end) cierra la sección.",
+    modernGuideInstructions: "Las instrucciones controlan el documento. el bucle de colección usa %(foreach (const line of input.lines)). %(end) cierra la sección.",
     modernGuideFlow: "Un bucle del lenguaje se ejecuta en %{...} y puede emitir valores. Una instrucción repite la estructura HTML o Word hasta %(end).",
   },
 };

@@ -279,7 +279,7 @@ function parseDeclarationOrBlock(source: string, offset: number): PlateResult<Ex
     return value.reasons.length ? value : ok({ kind: "bind", name: binding[2], typeName: binding[3]?.trim(),
       mutable: binding[1] === "let", value: value.value!, range });
   }
-  for (const keyword of ["if", "for", "while", "repeat", "switch"] as const) {
+  for (const keyword of ["if", "foreach", "while", "repeat", "switch"] as const) {
     if (!trimmed.startsWith(keyword) || /[\w]/.test(trimmed[keyword.length] ?? "")) continue;
     let open = keyword.length;
     while (/\s/.test(trimmed[open] ?? "")) open++;
@@ -296,7 +296,7 @@ function parseDeclarationOrBlock(source: string, offset: number): PlateResult<Ex
       { from: from + tailStart, to: from + tailStart + bodyEnd + 1 }, true);
     if (body?.reasons.length) return body;
     const condition = parseExpression(head, from + open + 1 + trimmed.slice(open + 1, close).indexOf(head));
-    if (condition.reasons.length && keyword !== "for") return condition;
+    if (condition.reasons.length && keyword !== "foreach") return condition;
     const rest = tail.slice(bodyEnd + 1).trim();
     if (keyword === "if") {
       if (rest && !rest.startsWith("else")) return fail("ParseError", "Expected else after if body", range);
@@ -310,9 +310,9 @@ function parseDeclarationOrBlock(source: string, offset: number): PlateResult<Ex
       return ok({ kind: "ifStatement", test: condition.value!, yes: body!.value!, no, range });
     }
     if (rest) return fail("ParseError", `Unexpected text after ${keyword} body`, range);
-    if (keyword === "for") {
+    if (keyword === "foreach") {
       const iteration = /^(?:(let|const)\s+)?([A-Za-z_]\w*)\s+of\s+([\s\S]+)$/.exec(head);
-      if (!iteration) return fail("ParseError", "Expected for (name of collection)", range);
+      if (!iteration) return fail("ParseError", "Expected foreach (name of collection)", range);
       const sourceCode = iteration[3].trim();
       const source = parseExpression(sourceCode, from + trimmed.indexOf(sourceCode, open));
       if (source.reasons.length) return source;

@@ -30,7 +30,7 @@ function templateDecorations(view: EditorView, dialect: "classic" | "modern", fu
         const from = range.from + (name.index ?? 0);
         marks.push(Decoration.mark({ class: "cm-modern-named" }).range(from, from + name[1].length));
       }
-      for (const keyword of code.matchAll(/\b(?:let|const|for|of|while|repeat|if|else|switch|case|default|true|false|null)\b/g)) {
+      for (const keyword of code.matchAll(/\b(?:let|const|foreach|for|of|while|repeat|if|else|switch|case|default|true|false|null)\b/g)) {
         const from = range.from + (keyword.index ?? 0);
         marks.push(Decoration.mark({ class: "cm-modern-keyword" }).range(from, from + keyword[0].length));
       }

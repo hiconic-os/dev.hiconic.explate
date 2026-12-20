@@ -643,7 +643,7 @@ function evaluateStructured(segments: PlateSegment[], context: PlateContext, mod
         continue;
       }
       const source = segment.source;
-      const loop = /^forEach\s*\(\s*(?:const|let)\s+([A-Za-z_]\w*)\s+(?:in|of)\s+([\s\S]*)\)$/.exec(source);
+      const loop = /^foreach\s*\(\s*(?:const|let)\s+([A-Za-z_]\w*)\s+of\s+([\s\S]*)\)$/.exec(source);
       const conditional = /^if\s*\(([\s\S]*)\)$/.exec(source);
       const repeat = /^repeat\s*\(\s*([\s\S]*?)\s*(?:,\s*([A-Za-z_]\w*)\s*)?\)$/.exec(source);
       const whileLoop = /^while\s*\(([\s\S]*)\)$/.exec(source);
@@ -651,7 +651,7 @@ function evaluateStructured(segments: PlateSegment[], context: PlateContext, mod
         let nesting = 0, branch = -1, end = -1;
         for (let j = i + 1; j < to; j++) {
           const next = segments[j]; if (next.kind !== "instruction") continue;
-          if (/^(?:forEach|if|repeat|while|switch|forEachEntry)\s*\(/.test(next.source)) nesting++;
+          if (/^(?:foreach|if|repeat|while|switch|forEachEntry)\s*\(/.test(next.source)) nesting++;
           else if (next.source === "end") { if (nesting === 0) { end = j; break; } nesting--; }
           else if (nesting === 0 && (next.source === "else" || next.source === "empty")) branch = j;
         }
@@ -669,11 +669,11 @@ function evaluateStructured(segments: PlateSegment[], context: PlateContext, mod
         if (loop) {
           const collection = initial;
           if (collection == null || typeof collection === "string" || typeof (collection as Iterable<unknown>)[Symbol.iterator] !== "function") {
-            reasons.push({ type: "TypeError", text: "forEach requires an iterable collection", range: segment.range }); return;
+            reasons.push({ type: "TypeError", text: "foreach requires an iterable collection", range: segment.range }); return;
           }
           let count = 0;
           for (const item of collection as Iterable<unknown>) {
-            if (++count > 100_000) { reasons.push({ type: "EvaluationError", text: "forEach exceeded the iteration limit", range: segment.range }); break; }
+            if (++count > 100_000) { reasons.push({ type: "EvaluationError", text: "foreach exceeded the iteration limit", range: segment.range }); break; }
             const nested = Object.create(values) as Record<string, unknown>;
             Object.defineProperty(nested, loop[1], { value: item, writable: false, enumerable: true });
             execute(i + 1, branch < 0 ? end : branch, nested, depth + 1);

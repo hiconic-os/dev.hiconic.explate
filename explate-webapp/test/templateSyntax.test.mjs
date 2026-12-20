@@ -36,12 +36,12 @@ test("highlighted examples retain copyable source text", () => {
 });
 
 const functions = [
-  { name: "for-each", kind: "instruction", typeSignature: "instruction.ForEach", blockStart: true,
+  { name: "foreach", aliases: ["for-each"], kind: "instruction", typeSignature: "instruction.ForEach", blockStart: true,
     bindingNameArgument: 1, bindingSourceArgument: 0, bindingLifetime: "block" },
   { name: "if", kind: "instruction", typeSignature: "instruction.If", blockStart: true },
   { name: "let", kind: "instruction", typeSignature: "instruction.Var", blockStart: false },
   { name: "const", kind: "instruction", typeSignature: "instruction.Var", blockStart: false },
-  { name: "for-each", kind: "function", typeSignature: "function.Each", opensScope: true,
+  { name: "foreach", aliases: ["for-each"], kind: "function", typeSignature: "function.Each", opensScope: true,
     bindingNameArgument: 1, bindingSourceArgument: 0, bindingBodyArgument: 2, bindingLifetime: "body" },
   { name: "map", kind: "function", typeSignature: "function.Map", opensScope: true,
     bindingNameArgument: 1, bindingSourceArgument: 0, bindingBodyArgument: 2, bindingLifetime: "body" },
@@ -72,7 +72,7 @@ test("modern syntax links function calls without changing classic syntax", () =>
 });
 
 test("modern silent blocks remain one editor range with nested braces", () => {
-  const source = '%{ for (line of input.lines) { emit(line.product); } }';
+  const source = '%{ foreach (line of input.lines) { emit(line.product); } }';
   const ranges = templateRanges(source);
   assert.equal(ranges.length, 1);
   assert.equal(ranges[0].opening, "%{");
@@ -80,7 +80,7 @@ test("modern silent blocks remain one editor range with nested braces", () => {
   assert.deepEqual(functionReferences(source, [{ name: "emit", kind: "function", typeSignature: "function.Emit" }], "modern")
     .map(item => source.slice(item.from, item.to)), ["emit"]);
   assert.deepEqual(functionReferences(source, functions, "modern").filter(item => item.signature === "function.Each")
-    .map(item => source.slice(item.from, item.to)), ["for"]);
+    .map(item => source.slice(item.from, item.to)), ["foreach"]);
 });
 
 test("modern template declarations keep navigable aliases across template sections", () => {
@@ -92,7 +92,7 @@ test("modern template declarations keep navigable aliases across template sectio
 });
 
 test("modern for links its form, declaration and body path without leaking the binding", async () => {
-  const source = '%{ for (line of input.lines) { emit(line.product); } } ${line.product}';
+  const source = '%{ foreach (line of input.lines) { emit(line.product); } } ${line.product}';
   const links = navigation.linksIn(source, functions, {}, "modern");
   const declaration = source.indexOf("line of");
   const product = source.indexOf("line.product") + "line.".length;
@@ -186,13 +186,13 @@ test("member completion preserves collection receivers and resolves loop element
   assert.equal(listCompletion?.options.find(item => item.label === "size()")?.detail, "integer");
   assert.equal(listCompletion?.options.some(item => item.label === "product"), false);
 
-  const loop = "%{ for (line of input.lines) { emit(line.";
+  const loop = "%{ foreach (line of input.lines) { emit(line.";
   const elementCompletion = await navigation.completionAt(loop, loop.length, "Order", types, functions, resolveType, {}, "modern");
   assert.equal(elementCompletion?.options.find(item => item.label === "product")?.type, "property");
 });
 
-test("modern template forEach declaration exposes its item and its member functions", async () => {
-  const source = "%(forEach(const document in input.attachments))<p>${document.</p>%(end)";
+test("modern template foreach declaration exposes its item and its member functions", async () => {
+  const source = "%(foreach(const document of input.attachments))<p>${document.</p>%(end)";
   const position = source.indexOf("document.") + "document.".length;
   const types = [{ signature: "Order", properties: [{ name: "attachments", typeSignature: "list<Resource>" }] }];
   const resolveType = async signature => {
@@ -205,9 +205,16 @@ test("modern template forEach declaration exposes its item and its member functi
     .find(item => source.slice(item.from, item.to) === "document")?.path, "input.attachments");
 });
 
+test("modern foreach variables appear in root completion", async () => {
+  const source = "%(foreach (const line of input.lines))${li";
+  const completed = await navigation.completionAt(source, source.length, "Order", [], functions,
+    undefined, {}, "modern");
+  assert.equal(completed?.options.find(item => item.label === "line")?.detail, "input.lines");
+});
+
 test("modern loop declarations retain the collection path", () => {
   for (const qualifier of ["let", "const"]) {
-    const source = `%{ for (${qualifier} line of input.lines) { emit(line.product); } }`;
+    const source = `%{ foreach (${qualifier} line of input.lines) { emit(line.product); } }`;
     const link = navigation.linksIn(source, functions, "modern").find(item => source.slice(item.from, item.to) === "product");
     assert.equal(link?.path, "input.lines.product");
   }
@@ -277,9 +284,9 @@ test("directive bindings follow catalog metadata rather than directive names", (
 });
 
 test("modern instruction names use lower camel case and preserve their binding", () => {
-  const source = "%(forEach(input.lines, line))${line.product}%(end)";
+  const source = "%(foreach(input.lines, line))${line.product}%(end)";
   const links = navigation.linksIn(source, functions, {}, "modern");
-  assert.equal(links.find(item => item.from === source.indexOf("forEach"))?.signature, "instruction.ForEach");
+  assert.equal(links.find(item => item.from === source.indexOf("foreach"))?.signature, "instruction.ForEach");
   assert.equal(links.find(item => item.from === source.indexOf("line)"))?.path, "input.lines");
   assert.equal(links.find(item => item.from === source.indexOf("product"))?.path, "input.lines.product");
 });

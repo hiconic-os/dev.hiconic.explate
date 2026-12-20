@@ -6,6 +6,7 @@ import { TransientSource } from "@dev.hiconic/gm_transient-resource-model";
 import type { Resource } from "@dev.hiconic/gm_resource-model";
 // Register the expected reason subtypes before decoding an unsatisfied response.
 import "@dev.hiconic/gm_essential-reason-model";
+import { collectDiagnostics } from "./reasonDiagnostics";
 
 export type ExplateDiagnostic = { from: number; to: number; message: string };
 export type RuntimeConfig = { servicesUrl: string; loginUrl?: string };
@@ -25,18 +26,6 @@ export interface ExplateCaseSource {
   html(useCaseId: string, source: string, syntaxDialect: "classic" | "modern"): Promise<ExplateHtmlResult>;
   validate(useCaseId: string, source: string, syntaxDialect: "classic" | "modern"): Promise<boolean>;
   document(useCaseId: string, docxBase64: string): Promise<ExplateDocumentResult>;
-}
-
-function collectDiagnostics(reason: any): ExplateDiagnostic[] {
-  const found: ExplateDiagnostic[] = [];
-  function visit(item: any) {
-    if (!item) return;
-    if (typeof item.startOffset === "number" && typeof item.endOffset === "number")
-      found.push({ from: item.startOffset, to: item.endOffset, message: item.text ?? "Template parse error" });
-    for (const child of item.reasons ?? []) visit(child);
-  }
-  visit(reason);
-  return found;
 }
 
 export class ExplateApi implements ExplateCaseSource {

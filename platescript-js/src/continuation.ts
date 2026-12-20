@@ -276,7 +276,7 @@ export async function evaluateTemplateAsync(template: PlateTemplate | string, co
         emit: value => { output += escapedOutput(value, scoped, mode); } };
       if (segment.kind === "instruction") {
         const source = segment.source;
-        const loop = /^forEach\s*\(\s*(?:const|let)\s+([A-Za-z_]\w*)\s+(?:in|of)\s+([\s\S]*)\)$/.exec(source);
+        const loop = /^foreach\s*\(\s*(?:const|let)\s+([A-Za-z_]\w*)\s+of\s+([\s\S]*)\)$/.exec(source);
         const conditional = /^if\s*\(([\s\S]*)\)$/.exec(source);
         const repeat = /^repeat\s*\(\s*([\s\S]*?)\s*(?:,\s*([A-Za-z_]\w*)\s*)?\)$/.exec(source);
         const whileLoop = /^while\s*\(([\s\S]*)\)$/.exec(source);
@@ -284,7 +284,7 @@ export async function evaluateTemplateAsync(template: PlateTemplate | string, co
           let nesting = 0, branch = -1, end = -1;
           for (let j = i + 1; j < to; j++) {
             const next = segments[j]; if (next.kind !== "instruction") continue;
-            if (/^(?:forEach|if|repeat|while|switch|forEachEntry)\s*\(/.test(next.source)) nesting++;
+            if (/^(?:foreach|if|repeat|while|switch|forEachEntry)\s*\(/.test(next.source)) nesting++;
             else if (next.source === "end") { if (!nesting) { end = j; break; } nesting--; }
             else if (!nesting && (next.source === "else" || next.source === "empty")) branch = j;
           }
@@ -297,10 +297,10 @@ export async function evaluateTemplateAsync(template: PlateTemplate | string, co
           if (loop) {
             const items = test.value;
             if (items == null || typeof (items as Iterable<unknown>)[Symbol.iterator] !== "function")
-              return { reasons: [{ type: "TypeError", text: "forEach requires an iterable collection", range: segment.range }] };
+              return { reasons: [{ type: "TypeError", text: "foreach requires an iterable collection", range: segment.range }] };
             let count = 0;
             for (const item of items as Iterable<unknown>) {
-              if (++count > 100_000) return { reasons: [{ type: "EvaluationError", text: "forEach exceeded the iteration limit", range: segment.range }] };
+              if (++count > 100_000) return { reasons: [{ type: "EvaluationError", text: "foreach exceeded the iteration limit", range: segment.range }] };
               const nested = Object.create(values) as Locals;
               Object.defineProperty(nested, loop[1], { value: item, writable: false, enumerable: true });
               const result = await execute(i + 1, branch < 0 ? end : branch, nested);

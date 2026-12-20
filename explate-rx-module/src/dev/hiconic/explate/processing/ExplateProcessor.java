@@ -541,8 +541,8 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         for (DirectiveFormDefinition form : directiveForms) {
             if (form.getDescriptorType() == null) continue;
             boolean modernDialect = definition.templateFactory().syntaxDialect() == TemplateSyntaxDialect.MODERN;
-            if (modernDialect && form.getName().equals("var")) continue;
-            if (!modernDialect && (form.getName().equals("let") || form.getName().equals("const"))) continue;
+            if (modernDialect && (form.getName().equals("var") || form.getName().equals("for-each"))) continue;
+            if (!modernDialect && (form.getName().equals("let") || form.getName().equals("const") || form.getName().equals("foreach"))) continue;
             var reflected = instructionOracle.findGmType(form.getDescriptorType());
             if (reflected == null) continue;
             EntityType<?> type = com.braintribe.model.generic.GMF.getTypeReflection().getType(form.getDescriptorType());
@@ -612,7 +612,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
             String signature = switch (name) {
                 case "var" -> "<name>, <type>, value: <expression>";
                 case "forEachEntry" -> "<map>, key: <name>, value: <name>";
-				case "forEach" -> "const <item> in <collection>";
+				case "foreach", "forEach" -> "const <item> of <collection>";
                 case "declareInstruction" -> "<name>, {<parameter> <type>}";
                 case "renderTemplate" -> "<templateName>, <input>";
                 case "switch" -> "<expression>";
@@ -628,7 +628,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
             case "block" -> "${<statement>; <expression>}";
             case "let" -> "${let <name> = <expression>; <expression>}";
             case "if" -> "%{ if (<condition>) { <then statements>; } else { <else statements>; } }";
-            case "forEach" -> "%{ for (<item> of <collection>) { <statement>; } }";
+            case "foreach", "forEach" -> "%{ foreach (const <item> of <collection>) { <statement>; } }";
             default -> "${" + camel(name) + "(" + (positional.isEmpty() ? "<arguments>" : positional) + ")}";
         };
     }
@@ -656,7 +656,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
                         ? dev.hiconic.template.impl.parser.TemplateTypeNameResolver.toLowerCamelCase(type.getShortName())
                         : kebab(type.getShortName());
         if (modern && kind.equals("function") && type == If.T) name = "if";
-        if (modern) name = camel(name);
+        if (modern) name = type == Each.T || type == dev.hiconic.template.model.core.instr.ForEach.T ? "foreach" : camel(name);
         result.setName(name);
         String catalogName = name;
         result.setKind(kind);

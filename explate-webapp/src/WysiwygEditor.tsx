@@ -303,7 +303,7 @@ export function WysiwygEditor(props: {
     if (!/^input(?:\.[A-Za-z_$][\w$]*)+$/.test(collection) || !/^[A-Za-z_$][\w$]*$/.test(item)) {
       setMessage(props.label("wysiwygInvalidLoop")); return;
     }
-    const opening = `%(forEach(const ${item} in ${collection}))`;
+    const opening = `%(foreach (const ${item} of ${collection}))`;
     target.before(scaffold(target, opening));
     target.after(scaffold(target, "%(end)"));
     loopTarget = null; setLoopEditing(false); setMessage("");

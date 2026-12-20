@@ -75,8 +75,6 @@ export function functionReferences(source: string, functions: KnownFunction[], d
   const known = new Map(functions.flatMap(item =>
     [item.name, ...Array.from(item.aliases ?? []), ...(dialect === "modern" ? [modernName(item.name)] : [])]
       .map(name => [`${item.kind}:${name}`, item] as const)));
-  if (dialect === "modern" && !known.has("function:for") && known.has("function:for-each"))
-    known.set("function:for", known.get("function:for-each")!);
   const result: FunctionReference[] = [];
   for (const range of templateRanges(source)) {
     const code = unquoted(source.slice(range.from, range.to));

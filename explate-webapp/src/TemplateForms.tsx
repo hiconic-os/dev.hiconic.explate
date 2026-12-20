@@ -51,7 +51,7 @@ export function TemplateForms(props: {
         <Show when={form() === "silent"}><HighlightedCode source={'%{ const subtotal = input.total; emit(subtotal); }'}/>
           <button class="subtle icon-button" onClick={props.openFunctions}><Code2 size={15}/>{t("functions")}</button></Show>
         <Show when={form() === "instruction"}><HighlightedCode source={props.dialect === "modern"
-          ? '%(forEach(const line in input.lines))\n  <li>${line.product}</li>\n%(end)'
+          ? '%(foreach (const line of input.lines))\n  <li>${line.product}</li>\n%(end)'
           : '%(for-each input.lines line)\n  <li>${line.product}</li>\n%(end)'}/>
           <p>{t("templateForm_instruction_block")}</p>
           <button class="subtle icon-button" onClick={props.openInstructions}><ListTree size={15}/>{t("instructions")}</button>

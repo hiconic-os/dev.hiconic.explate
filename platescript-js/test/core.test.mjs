@@ -101,7 +101,7 @@ test("model validation visits nested control flow and declared function bodies",
   assert.deepEqual(definition.reasons, []);
   assert.match(validateExpression(definition.value, "demo.Order", model)[0].text, /Unknown property 'missing'/);
   const loop = parseExpression('function inspect(values: list<demo.Order>): string { '
-    + 'for (const value of values) { value.missing; }; "done"; }');
+    + 'foreach (const value of values) { value.missing; }; "done"; }');
   assert.deepEqual(loop.reasons, []);
   assert.match(validateExpression(loop.value, "demo.Order", model)[0].text, /Unknown property 'missing'/);
 });
@@ -167,9 +167,9 @@ test("declared function bodies share Java control flow and lexical assignment se
   assert.equal(evaluate('function run(value: integer): string { let result = ""; '
     + 'if (value > 0) { result = "positive"; } else { result = "other"; }; result; }', 3).value, "positive");
   assert.equal(evaluate('function run(values: list<integer>): integer { let sum = 0; '
-    + 'for (const value of values) { sum = sum + value; }; sum; }', [1, 2, 3]).value, "6");
+    + 'foreach (const value of values) { sum = sum + value; }; sum; }', [1, 2, 3]).value, "6");
   assert.equal(evaluateTemplate('%{ function total(): integer { let sum = 0; '
-    + 'for (const value of input) { sum = sum + value; }; sum; } }${total()}', { input: [1, 2, 3] }).value, "6");
+    + 'foreach (const value of input) { sum = sum + value; }; sum; } }${total()}', { input: [1, 2, 3] }).value, "6");
   assert.equal(evaluate('function run(limit: integer): integer { let n = 0; '
     + 'while (n < limit) { n = n + 1; }; n; }', 4).value, "4");
   assert.equal(evaluate('function run(limit: integer): integer { let n = 0; '
@@ -183,8 +183,8 @@ test("control flow respects const, block lifetime and nearest-loop signals", () 
   assert.match(evaluate('const n = 1; n = 2; n;').reasons[0].text, /constant/);
   assert.match(evaluate('if (true) { let hidden = 1; }; hidden;').reasons[0].text, /Unknown name/);
   assert.match(evaluate('break(); 1;').reasons[0].text, /requires a loop/);
-  assert.match(evaluate('for (const item of [1]) { item = 2; }; 1;').reasons[0].text, /constant/);
-  assert.equal(evaluate('let n = 0; for (let item of [1]) { item = 2; n = item; }; n;').value, "2");
+  assert.match(evaluate('foreach (const item of [1]) { item = 2; }; 1;').reasons[0].text, /constant/);
+  assert.equal(evaluate('let n = 0; foreach (let item of [1]) { item = 2; n = item; }; n;').value, "2");
   assert.equal(evaluate('let n = 0; repeat (5) { n = n + 1; if (n == 3) { break(); }; }; n;').value, "3");
   assert.equal(evaluate('let n = 0; let kept = 0; repeat (5) { n = n + 1; '
     + 'if (n < 3) { continue(); }; kept = kept + 1; }; kept;').value, "3");
@@ -245,15 +245,15 @@ test("evaluation can resume by segment budget", () => {
 });
 
 test("structural instructions repeat template content and preserve nested scopes", () => {
-  const source = "<ul>%(forEach(const item in input.items))<li>${item.name}</li>%(end)</ul>";
+  const source = "<ul>%(foreach (const item of input.items))<li>${item.name}</li>%(end)</ul>";
   assert.equal(evaluateTemplate(source, { input: { items: [{ name: "Ada" }, { name: "Lin" }] } }, "html").value,
     "<ul><li>Ada</li><li>Lin</li></ul>");
-  assert.equal(evaluateTemplate("%(forEach(const item in input.items))${item}%(empty)none%(end)",
+  assert.equal(evaluateTemplate("%(foreach (const item of input.items))${item}%(empty)none%(end)",
     { input: { items: [] } }).value, "none");
   assert.equal(evaluateTemplate("%(if (input.active))yes%(else)no%(end)", { input: { active: false } }).value, "no");
   assert.equal(evaluateTemplate("%(repeat(3, index))${index}%(end)", { input: null }).value, "012");
   assert.equal(evaluateTemplate("%(let i = 0)%(while(i < 3))${i}%{ i = i + 1; }%(end)", { input: null }).value, "012");
-  assert.match(evaluateTemplate("%(forEach(const x in input.items))x", { input: { items: [] } }).reasons[0].text, /Missing/);
+  assert.match(evaluateTemplate("%(foreach (const x of input.items))x", { input: { items: [] } }).reasons[0].text, /Missing/);
 });
 
 test("resource effects suspend within expressions and resume without repeating earlier effects", async () => {
@@ -270,7 +270,7 @@ test("resource effects suspend within expressions and resume without repeating e
 test("resource effects work in nested expressions, conditions, and template loops", async () => {
   const input = { logos: [{ name: "a" }, { name: "b" }] };
   const context = { input, resourceDataUrl: async resource => `data:${resource.name}` };
-  assert.equal((await evaluateTemplateAsync('%(forEach(const logo in input.logos))${logo.dataUrl()}%(end)', context)).value,
+  assert.equal((await evaluateTemplateAsync('%(foreach (const logo of input.logos))${logo.dataUrl()}%(end)', context)).value,
     "data:adata:b");
   assert.equal((await evaluateTemplateAsync('${input.logos[0].dataUrl() ? "yes" : "no"}', context)).value, "yes");
   assert.equal((await evaluateTemplateAsync('${false && input.logos[0].dataUrl()}', context)).value, "false");
@@ -294,6 +294,6 @@ test("the asynchronous template path preserves repeat and while instructions", a
 test("resource waits preserve nearest-loop break and continue", async () => {
   const context = { input: { logos: [{ name: "a" }, { name: "skip" }, { name: "b" }, { name: "stop" }] },
     resourceDataUrl: async resource => `data:${resource.name}` };
-  const template = '%{ for (const logo of input.logos) { if (logo.name == "skip") { continue(); }; if (logo.name == "stop") { break(); }; emit(logo.dataUrl()); } }';
+  const template = '%{ foreach (const logo of input.logos) { if (logo.name == "skip") { continue(); }; if (logo.name == "stop") { break(); }; emit(logo.dataUrl()); } }';
   assert.equal((await evaluateTemplateAsync(template, context)).value, "data:adata:b");
 });

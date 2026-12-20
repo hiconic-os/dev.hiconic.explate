@@ -83,7 +83,7 @@ function directiveTerms(code: string): Term[] {
 }
 
 function modernForEachDeclaration(code: string): { name: string; source: string; nameFrom: number } | undefined {
-  const match = /^\s*forEach\s*\(\s*const\s+([A-Za-z_]\w*)\s+(?:in|of)\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)/.exec(code);
+  const match = /^\s*foreach\s*\(\s*const\s+([A-Za-z_]\w*)\s+of\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)/.exec(code);
   return match ? { name: match[1], source: match[2], nameFrom: match[0].indexOf(match[1]) } : undefined;
 }
 
@@ -133,7 +133,7 @@ function expressionBindings(code: string, base: Map<string, string>, functions: 
 
 function modernBindings(code: string, base: Map<string, string>): Map<string, string> {
   const visible = new Map(base);
-  for (const match of code.matchAll(/\bfor\s*\(\s*(?:(?:let|const)\s+)?([A-Za-z_]\w*)\s+of\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\)\s*\{/g)) {
+  for (const match of code.matchAll(/\bforeach\s*\(\s*(?:(?:let|const)\s+)?([A-Za-z_]\w*)\s+of\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\)\s*\{/g)) {
     const opening = (match.index ?? 0) + match[0].lastIndexOf("{");
     let depth = 1, cursor = opening + 1;
     for (; cursor < code.length && depth; cursor++) {
@@ -228,13 +228,13 @@ export function linksIn(source: string, functions: ExplateFunction[], external: 
     if (dialect === "modern" && range.opening === "%(") {
       const declaration = modernForEachDeclaration(code);
       if (declaration) {
-        const path = canonicalPath(declaration.source, bindingsAt(source, range.from + code.indexOf("forEach"), functions, external, dialect));
+        const path = canonicalPath(declaration.source, bindingsAt(source, range.from + code.indexOf("foreach"), functions, external, dialect));
         if (path) links.push({ from: range.from + declaration.nameFrom,
           to: range.from + declaration.nameFrom + declaration.name.length, path });
       }
-      const call = /^\s*forEach\s*\(\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*,\s*([A-Za-z_]\w*)/.exec(code);
+      const call = /^\s*foreach\s*\(\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*,\s*([A-Za-z_]\w*)/.exec(code);
       if (call) {
-        const path = canonicalPath(call[1], bindingsAt(source, range.from + code.indexOf("forEach"), functions, external, dialect));
+        const path = canonicalPath(call[1], bindingsAt(source, range.from + code.indexOf("foreach"), functions, external, dialect));
         if (path) {
           const offset = call[0].lastIndexOf(call[2]);
           links.push({ from: range.from + offset, to: range.from + offset + call[2].length, path });
@@ -242,7 +242,7 @@ export function linksIn(source: string, functions: ExplateFunction[], external: 
       }
     }
     if (dialect === "modern" && range.opening !== "%(" )
-      for (const match of code.matchAll(/\bfor\s*\(\s*(?:(?:let|const)\s+)?([A-Za-z_]\w*)\s+of\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\)/g)) {
+      for (const match of code.matchAll(/\bforeach\s*\(\s*(?:(?:let|const)\s+)?([A-Za-z_]\w*)\s+of\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\)/g)) {
         const path = canonicalPath(match[2], bindingsAt(source, range.from + (match.index ?? 0), functions, external, dialect));
         if (path) {
           const offset = (match.index ?? 0) + match[0].indexOf(match[1]);
@@ -312,9 +312,11 @@ export async function completionAt(source: string, position: number, rootType: s
   }
   const call = code.match(dialect === "modern" ? /(?:^|[=,(|;{}:?])\s*([\w+*/=<>-]*)$/ : /(?:^|\()\s*([\w+*/=<>-]*)$/);
   if (call) {
-    const options = list(functions).filter(item => (active.opening === "%(") === (item.kind === "instruction"))
+    const options: TemplateCompletion["options"] = list(functions).filter(item => (active.opening === "%(") === (item.kind === "instruction"))
       .flatMap(item => [...new Set([dialect === "modern" ? modernName(item.name) : item.name, ...list(item.aliases)])]
         .map(label => ({ label, detail: item.exampleSyntax, type: "function" as const })));
+    if (active.opening !== "%(") for (const [name, path] of bindingsAt(source, position, functions, external, dialect))
+      options.push({ label: name, detail: path, type: "property" as const });
     return options.length ? { from: position - call[1].length, options } : undefined;
   }
 }

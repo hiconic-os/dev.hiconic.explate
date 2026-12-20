@@ -16,7 +16,7 @@ export function expandHtmlStructure(source: string): string {
   const walk = (parent: ParentNode): void => {
     for (const child of Array.from(parent.children)) {
       const instruction = scope(child) && marker(child);
-      if (instruction && (/^forEach\s*\(/.test(instruction) || ["end", "else", "empty"].includes(instruction))) {
+      if (instruction && (/^foreach\s*\(/.test(instruction) || ["end", "else", "empty"].includes(instruction))) {
         child.replaceWith(document.createTextNode(`%(${instruction})`));
       } else walk(child);
     }

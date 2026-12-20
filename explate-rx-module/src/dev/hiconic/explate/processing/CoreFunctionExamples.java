@@ -28,7 +28,7 @@ final class CoreFunctionExamples {
         };
         if (kind.equals("instruction")) return switch (name) {
             case "if" -> "%(if(true))\n  <p>Visible content</p>\n%(else)\n  <p>Alternative content</p>\n%(end)";
-            case "forEach" -> "<ul>\n  <li>%(forEach(list<string>[\"Ada\", \"Grace\"], name))</li>\n  <li>${name}</li>\n  <li>%(end)</li>\n</ul>";
+            case "foreach", "forEach" -> "<ul>\n  <li>%(foreach (const name of list<string>[\"Ada\", \"Grace\"]))</li>\n  <li>${name}</li>\n  <li>%(end)</li>\n</ul>";
             case "forEachEntry" -> "%(const items: map<string,integer> = {\"Ada\": 1})\n%(forEachEntry(items, key: name, value: count))\n  <p>${name}: ${count}</p>\n%(end)";
             case "repeat" -> "%(repeat(3, index))\n  <p>Item ${index}</p>\n%(end)";
             case "while" -> "%(let counter = 0)\n%(while(counter < 3))\n  <p>Step ${counter}</p>\n  %{ counter = counter + 1; }\n%(end)";
@@ -82,13 +82,13 @@ final class CoreFunctionExamples {
             case "block", "let" -> "<p>${const amount = 2; amount + 3;}</p>";
             case "emit" -> "<p>%{ emit(\"Hello, world\"); }</p>";
             case "if" -> "<p>${8 > 5 ? \"above\" : \"below\"}</p>";
-            case "forEach" -> "<p>%{ for (const word of list<string>[\"Ada\", \"Grace\"]) { emit(word + \" \"); } }</p>";
+            case "foreach", "forEach" -> "<p>%{ foreach (const word of list<string>[\"Ada\", \"Grace\"]) { emit(word + \" \"); } }</p>";
             case "map" -> "<p>${map(list<integer>[1, 2], item, item + 1).size()}</p>";
             case "while" -> "<p>%{ let n = 0; while (n < 3) { emit(n); n = n + 1; } }</p>";
             case "repeat" -> "<p>%{ repeat(3) { emit(\"x\"); } }</p>";
             case "switch" -> "<p>%{ switch (2) { case 1: emit(\"one\"); case 2: emit(\"two\"); default: emit(\"other\"); } }</p>";
             case "break" -> "<p>%{ repeat(3) { emit(\"x\"); break(); } }</p>";
-            case "continue" -> "<p>%{ for (const n of list<integer>[1, 2]) { if (n == 1) { continue(); } emit(n); } }</p>";
+            case "continue" -> "<p>%{ foreach (const n of list<integer>[1, 2]) { if (n == 1) { continue(); } emit(n); } }</p>";
             case "set" -> "<p>${let n = 1; n = 2; n;}</p>";
             case "append" -> "<p>${let items = list<string>[\"Ada\"]; append(items, \"Grace\"); size(items);}</p>";
             case "insert" -> "<p>${let items = list<string>[\"Ada\"]; insert(items, 0, \"Grace\"); size(items);}</p>";
