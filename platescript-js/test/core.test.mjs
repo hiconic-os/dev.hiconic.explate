@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { HiconicTypeCatalog, PlateParseTask, PlateEvaluationTask, evaluateExpression, evaluateTemplate, evaluateTemplateAsync, parseExpression,
   parseTemplate, validateExpression } from "../build/index.js";
 import { Resource } from "@dev.hiconic/gm_gm-core-api";
+import { parseForeachInstruction } from "../build/foreachSyntax.js";
 
 const model = new HiconicTypeCatalog({ findType(signature) {
   if (signature === "demo.Order") return {
@@ -296,4 +297,12 @@ test("resource waits preserve nearest-loop break and continue", async () => {
     resourceDataUrl: async resource => `data:${resource.name}` };
   const template = '%{ foreach (const logo of input.logos) { if (logo.name == "skip") { continue(); }; if (logo.name == "stop") { break(); }; emit(logo.dataUrl()); } }';
   assert.equal((await evaluateTemplateAsync(template, context)).value, "data:adata:b");
+});
+
+
+test("template foreach header uses of and handles long whitespace without backtracking", () => {
+  assert.deepEqual(parseForeachInstruction("foreach (const item of input.items)"),
+    { name: "item", collection: "input.items" });
+  assert.equal(parseForeachInstruction("foreach (const item in input.items)"), undefined);
+  assert.equal(parseForeachInstruction("foreach(let A of " + " ".repeat(100_000)), undefined);
 });

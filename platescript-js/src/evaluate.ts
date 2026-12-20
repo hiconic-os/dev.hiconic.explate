@@ -1,3 +1,4 @@
+import { parseForeachInstruction } from "./foreachSyntax.js";
 import { parseExpression, parseTemplate, type Expression, type PlateContext, type PlateFunction,
   type PlateReason, type PlateResult, type PlateSegment, type PlateTemplate, type PlateTypeCatalog, type SourceRange } from "./index.js";
 import { expandHtmlStructure } from "./html.js";
@@ -643,7 +644,7 @@ function evaluateStructured(segments: PlateSegment[], context: PlateContext, mod
         continue;
       }
       const source = segment.source;
-      const loop = /^foreach\s*\(\s*(?:const|let)\s+([A-Za-z_]\w*)\s+of\s+([\s\S]*)\)$/.exec(source);
+      const loop = parseForeachInstruction(source);
       const conditional = /^if\s*\(([\s\S]*)\)$/.exec(source);
       const repeat = /^repeat\s*\(\s*([\s\S]*?)\s*(?:,\s*([A-Za-z_]\w*)\s*)?\)$/.exec(source);
       const whileLoop = /^while\s*\(([\s\S]*)\)$/.exec(source);
@@ -656,7 +657,7 @@ function evaluateStructured(segments: PlateSegment[], context: PlateContext, mod
           else if (nesting === 0 && (next.source === "else" || next.source === "empty")) branch = j;
         }
         if (end < 0) { reasons.push({ type: "ParseError", text: `Missing %(end) for ${source.split("(")[0]}`, range: segment.range }); return; }
-        const valueSource = loop ? loop[2] : conditional ? conditional[1] : repeat ? repeat[1] : whileLoop![1];
+        const valueSource = loop ? loop.collection : conditional ? conditional[1] : repeat ? repeat[1] : whileLoop![1];
         const parsed = parseExpression(valueSource, segment.range.from + 2 + source.indexOf(valueSource));
         if (parsed.reasons.length) { reasons.push(...parsed.reasons); return; }
         const evaluateValue = () => {
@@ -675,7 +676,7 @@ function evaluateStructured(segments: PlateSegment[], context: PlateContext, mod
           for (const item of collection as Iterable<unknown>) {
             if (++count > 100_000) { reasons.push({ type: "EvaluationError", text: "foreach exceeded the iteration limit", range: segment.range }); break; }
             const nested = Object.create(values) as Record<string, unknown>;
-            Object.defineProperty(nested, loop[1], { value: item, writable: false, enumerable: true });
+            Object.defineProperty(nested, loop.name, { value: item, writable: false, enumerable: true });
             execute(i + 1, branch < 0 ? end : branch, nested, depth + 1);
             if (reasons.length) break;
           }

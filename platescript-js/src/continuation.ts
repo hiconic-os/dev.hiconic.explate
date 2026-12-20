@@ -1,3 +1,4 @@
+import { parseForeachInstruction } from "./foreachSyntax.js";
 import { parseExpression, parseTemplate, type Expression, type PlateContext, type PlateReason, type PlateResult,
   type PlateTemplate, type SourceRange } from "./index.js";
 import { evalNode, escapedOutput, LoopSignal, matchesType, PlateFailure } from "./evaluate.js";
@@ -276,7 +277,7 @@ export async function evaluateTemplateAsync(template: PlateTemplate | string, co
         emit: value => { output += escapedOutput(value, scoped, mode); } };
       if (segment.kind === "instruction") {
         const source = segment.source;
-        const loop = /^foreach\s*\(\s*(?:const|let)\s+([A-Za-z_]\w*)\s+of\s+([\s\S]*)\)$/.exec(source);
+        const loop = parseForeachInstruction(source);
         const conditional = /^if\s*\(([\s\S]*)\)$/.exec(source);
         const repeat = /^repeat\s*\(\s*([\s\S]*?)\s*(?:,\s*([A-Za-z_]\w*)\s*)?\)$/.exec(source);
         const whileLoop = /^while\s*\(([\s\S]*)\)$/.exec(source);
@@ -289,7 +290,7 @@ export async function evaluateTemplateAsync(template: PlateTemplate | string, co
             else if (!nesting && (next.source === "else" || next.source === "empty")) branch = j;
           }
           if (end < 0) return { reasons: [{ type: "ParseError", text: `Missing %(end) for ${source.split("(")[0]}`, range: segment.range }] };
-          const valueSource = loop ? loop[2] : conditional ? conditional[1] : repeat ? repeat[1] : whileLoop![1];
+          const valueSource = loop ? loop.collection : conditional ? conditional[1] : repeat ? repeat[1] : whileLoop![1];
           const expression = parseExpression(valueSource, segment.range.from + 2 + source.indexOf(valueSource));
           if (expression.reasons.length) return { reasons: expression.reasons };
           const test = await new PlateExpressionContinuation(expression.value!, scoped).run();
@@ -302,7 +303,7 @@ export async function evaluateTemplateAsync(template: PlateTemplate | string, co
             for (const item of items as Iterable<unknown>) {
               if (++count > 100_000) return { reasons: [{ type: "EvaluationError", text: "foreach exceeded the iteration limit", range: segment.range }] };
               const nested = Object.create(values) as Locals;
-              Object.defineProperty(nested, loop[1], { value: item, writable: false, enumerable: true });
+              Object.defineProperty(nested, loop.name, { value: item, writable: false, enumerable: true });
               const result = await execute(i + 1, branch < 0 ? end : branch, nested);
               if (result.reasons.length) return result;
             }
