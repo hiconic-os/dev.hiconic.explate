@@ -3,7 +3,7 @@
   <parent><groupId>dev.hiconic.explate</groupId><artifactId>parent</artifactId><version>[1.0,1.1)</version></parent>
   <artifactId>explate-webapp</artifactId>
   <name>Explate Webapp</name>
-  <version>1.0.9</version><packaging>pom</packaging>
+  <version>1.0.10</version><packaging>pom</packaging>
   <dependencies>
     <dependency><groupId>dev.hiconic.explate</groupId><artifactId>explate-api-model</artifactId><version>${V.dev.hiconic.explate}</version></dependency>
     <dependency><groupId>dev.hiconic.explate</groupId><artifactId>platescript-js</artifactId><version>${V.dev.hiconic.explate}</version><type>pom</type></dependency>
