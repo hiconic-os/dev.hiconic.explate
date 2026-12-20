@@ -4,6 +4,17 @@ export const languages = {
 } as const;
 export type Language = keyof typeof languages;
 
+const functionDetailTerms: Record<Language, [string, string, string, string]> = {
+  de: ["Modelltyp", "Ergebnis", "Typ wird aus dem konkreten Ausdruck bestimmt", "Wirkung auf den umgebenden Template-Inhalt"],
+  en: ["Model type", "Evaluates to", "Type is determined from the concrete expression", "Effect on the surrounding template content"],
+  pt: ["Tipo do modelo", "Avalia para", "O tipo depende da expressão concreta", "Efeito no conteúdo do modelo envolvente"],
+  ru: ["Тип модели", "Результат", "Тип определяется конкретным выражением", "Влияние на окружающее содержимое шаблона"],
+  it: ["Tipo del modello", "Risultato", "Il tipo dipende dall'espressione concreta", "Effetto sul contenuto del modello circostante"],
+  fr: ["Type du modèle", "Résultat", "Le type dépend de l'expression concrète", "Effet sur le contenu du modèle environnant"],
+  sk: ["Typ modelu", "Výsledok", "Typ určuje konkrétny výraz", "Účinok na okolitý obsah šablóny"],
+  es: ["Tipo de modelo", "Resultado", "El tipo depende de la expresión concreta", "Efecto sobre el contenido de la plantilla circundante"]
+};
+
 const completionHelp: Record<Language, string> = {
   de: "↑↓ wählen · Enter/Tab übernehmen · Esc schließen",
   en: "↑↓ select · Enter/Tab insert · Esc close",
@@ -44,7 +55,7 @@ const messages: Record<Language, Record<string, string>> = {
     syntaxDialect: "Ausdruckssyntax", classicSyntax: "Bisherige Syntax", modernSyntax: "Neue Syntax (Vorschau)",
     listOf: "Liste von", setOf: "Menge von", mapFrom: "Map von", mapTo: "nach", of: "von",
     guide: "Anleitung", explore: "Erkunden", input: "Eingabemodell", model: "Modell", functions: "Funktionen", instructions: "Anweisungen", all: "Alle",
-    property: "Property", type: "Typ", description: "Beschreibung", values: "Werte", properties: "Properties", element: "Elementtyp erkunden", memberFunctions: "Memberfunktionen", member: "Member",
+    property: "Property", type: "Typ", description: "Beschreibung", values: "Werte", properties: "Eigenschaften", element: "Elementtyp erkunden", memberFunctions: "Memberfunktionen", member: "Member",
     path: "Ausdruckspfad", copy: "Kopieren", source: "Template-Quelltext", result: "Gerendertes Ergebnis", generated: "Erzeugtes HTML",
     playground: "HTML-Spielwiese", try: "Ausprobieren", htmlText: "HTML-Text", htmlVisual: "HTML-WYSIWYG", wysiwygImage: "Bild einfügen oder bearbeiten", wysiwygImageSource: "Ausdruck für die Bildquelle", wysiwygImageAlt: "Alternativtext", wysiwygImageExpressionError: "Einen Ausdruck wie ${input.logo.dataUrl()} eingeben.", evaluate: "Auswerten", evaluating: "Auswertung läuft…", error: "Anfrage fehlgeschlagen",
     filter: "Nach Name oder Beschreibung filtern", arguments: "Argumente", syntax: "Syntaxgraph", sharedCallForm: "Gemeinsame Aufrufform", specialForm: "Eigene Form", syntaxGraphLegend: "Durchgezogene Kästen sind wörtliche Syntax; gestrichelte Kästen sind einzusetzende Werte. Abzweigungen sind optional, Schleifen wiederholen.", available: "Für diesen Anwendungsfall verfügbar",
@@ -79,6 +90,8 @@ export function detectLanguage(): Language {
   return browser in languages ? browser as Language : "en";
 }
 export function translate(language: Language, key: string): string {
+  const functionDetailIndex = ["modelEntity", "evaluatesTo", "contextualValue", "templateEffect"].indexOf(key);
+  if (functionDetailIndex >= 0) return functionDetailTerms[language][functionDetailIndex];
   if (key === "language") return { de: "Sprache", en: "Language", pt: "Idioma", ru: "Язык", it: "Lingua", fr: "Langue", sk: "Jazyk", es: "Idioma" }[language];
   if (["caseLibrary", "openCase", "backToCases", "noCases"].includes(key)) {
     const labels: Record<Language, [string, string, string, string]> = {

@@ -33,6 +33,10 @@ public interface ExplateFunction extends GenericEntity {
     String getTypeSignature();
     void setTypeSignature(String typeSignature);
 
+    /** EntityType carrying the modeled invocation; distinct from a member function's catalog ID. */
+    String getInvocationType();
+    void setInvocationType(String invocationType);
+
     String getReceiverType();
     void setReceiverType(String receiverType);
 

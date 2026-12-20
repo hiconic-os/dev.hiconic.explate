@@ -103,6 +103,12 @@ aside p { line-height: 1.65; color: #a4b5c8; }
 .try-toggle .trailing.expanded { transform: rotate(180deg); }
 .aside-submenu { margin: 0 0 8px 13px; padding-left: 9px; border-left: 1px solid var(--border); }
 .aside-submenu .aside-action { padding-block: 9px; font-weight: 500; }
+.aside-utilities { margin-top: 22px; padding-top: 11px; border-top: 1px solid var(--border); }
+.aside-utilities .aside-action { color: var(--muted); font-weight: 500; }
+.aside-utilities .aside-action svg { color: var(--muted); }
+.function-model-link { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 8px 0 12px; color: var(--muted); }
+.function-model-link .type-link { max-width: 100%; overflow-wrap: anywhere; }
+.function-model-link code { font-size: 13px; overflow-wrap: anywhere; }
 .case-overview { max-width: 1180px; width: 100%; }
 .case-overview-intro { max-width: 72ch; }
 .case-overview-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin: 22px 0 30px; }
