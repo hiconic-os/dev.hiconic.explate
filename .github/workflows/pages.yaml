@@ -1,0 +1,68 @@
+name: Publish Explate demo
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/pages.yaml'
+      - 'explate-webapp/**'
+      - 'explate-api-model/**'
+      - 'platescript-js/**'
+  workflow_dispatch:
+
+concurrency:
+  group: explate-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: ghcr.io/hiconic-os/ci-hiconic-sdk/main:latest
+    permissions:
+      contents: read
+    env:
+      DEVROCK_REPOSITORY_CONFIGURATION: ${{ github.workspace }}/git-repo/repository-configuration-ci.yaml
+      DEVROCK_PIPELINE_UPLOAD_USER: ${{ secrets.DEVROCK_PIPELINE_UPLOAD_USER }}
+      DEVROCK_PIPELINE_UPLOAD_PASSWORD: ${{ secrets.DEVROCK_PIPELINE_UPLOAD_PASSWORD }}
+      GITHUB_READ_PACKAGES_TOKEN: ${{ secrets.DEVROCK_PIPELINE_UPLOAD_PASSWORD }}
+      NODE_AUTH_TOKEN: ${{ secrets.NODE_AUTH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: git-repo
+      - name: Prepare local repositories
+        run: mkdir -p "$GITHUB_WORKSPACE/inst" "$GITHUB_WORKSPACE/repo"
+      - name: Build Explate
+        working-directory: git-repo/explate-webapp
+        run: hc install
+      - name: Assemble static site and curated examples
+        working-directory: git-repo/explate-webapp
+        run: node scripts/package-static.mjs public-demo-cases.zip
+      - name: Upload preview artifact
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: explate-static-preview
+          path: git-repo/explate-webapp/dist/static-site
+      - name: Configure Pages
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/configure-pages@v5
+      - name: Upload Pages artifact
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: git-repo/explate-webapp/dist/static-site
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish Explate
+        id: deployment
+        uses: actions/deploy-pages@v4
