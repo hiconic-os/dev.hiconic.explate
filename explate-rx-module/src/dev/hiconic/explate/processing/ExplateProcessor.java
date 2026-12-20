@@ -442,6 +442,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
 		ExplateFunction result = ExplateFunction.T.create();
 		result.setKind("member"); result.setName(definition.getName());
 		result.setTypeSignature(definition.getFunctionId());
+		result.setInvocationType(definition.getInvocationType());
 		result.setReceiverType(receiver == null ? memberPattern(definition.getReceiverType()) : receiver.getTypeSignature());
 		result.setResultType(resultType == null ? memberPattern(definition.getResultType()) : resultType.getTypeSignature());
 		result.setOperatorSymbol(definition.getOperator());
@@ -669,6 +670,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
                         .toList());
         result.setEscapeSymbol(kind.equals("instruction") ? "%" : "$");
         result.setTypeSignature(type.getTypeSignature());
+        result.setInvocationType(type.getTypeSignature());
         if (form != null) {
             result.setOpensScope(form.getOpensScope());
             result.setAllowsDeclarations(form.getAllowsDeclarations());
@@ -739,10 +741,12 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
                 ? "%(" + name + arguments + ")" + (block ? "…%(end)" : "")
                 : "${(" + name + arguments + ")}";
         result.setExampleSyntax(modern ? modernSyntax(kind, name, arguments, block) : classicSyntax);
-        result.setArguments(kind.equals("declaration") ? java.util.List.of() : type.getProperties().stream().filter(property -> property.getDeclaringType() == type
-                || positionalNames.contains(property.getName())
-                || (CollectionEdit.T.isAssignableFrom(type) && property.getDeclaringType() == CollectionEdit.T
-                        && collectionArgument(type, property.getName())))
+        var callArgumentNames = kind.equals("declaration") ? java.util.List.<String>of() : type.getProperties().stream()
+                .filter(property -> property.getDeclaringType() == type || positionalNames.contains(property.getName())
+                        || (CollectionEdit.T.isAssignableFrom(type) && property.getDeclaringType() == CollectionEdit.T
+                                && collectionArgument(type, property.getName())))
+                .map(Property::getName).toList();
+        result.setArguments(type.getProperties().stream().filter(property -> !java.util.Set.of("id", "globalId", "partition").contains(property.getName()))
                 .map(property -> {
                     ExplateProperty argument = ExplateProperty.T.create();
                     argument.setName(property.getName());
@@ -754,15 +758,14 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
                                 .property(property).meta(Description.T).exclusive()));
                     return argument;
                 }).sorted(Comparator.comparing(ExplateProperty::getName)).toList());
-        boolean hasArguments = !result.getPositionalArguments().isEmpty() || !result.getArguments().isEmpty();
+        boolean hasArguments = !result.getPositionalArguments().isEmpty() || !callArgumentNames.isEmpty();
         var configuredSyntax = help == null ? null : help.syntaxGraph();
         if (configuredSyntax == null)
             configuredSyntax = CoreSyntaxGraphs.configured(kind, name, modern);
         result.setSyntaxGraphOrigin(configuredSyntax == null ? "shared" : "configured");
         result.setSyntaxGraph(configuredSyntax != null ? configuredSyntax
                 : CoreSyntaxGraphs.regularCall(kind, name, modern, hasArguments, block));
-        result.setArgumentGraph(CoreSyntaxGraphs.arguments(result.getPositionalArguments(),
-                result.getArguments().stream().map(ExplateProperty::getName).toList()));
+        result.setArgumentGraph(CoreSyntaxGraphs.arguments(result.getPositionalArguments(), callArgumentNames));
         return result;
     }
 
