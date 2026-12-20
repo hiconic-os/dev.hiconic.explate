@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { build } from "esbuild";
 import { functionReferences, templateRanges } from "../src/templateSyntax.ts";
-import { parseEditorInstruction } from "../../platescript-js/build/index.js";
+import { parseEditorExpression, parseEditorInstruction } from "../../platescript-js/build/index.js";
 
 const navigationBundle = await build({ entryPoints: [new URL("../src/templateNavigation.ts", import.meta.url).pathname],
   bundle: true, format: "esm", platform: "node", write: false });
@@ -272,7 +272,7 @@ test("modern foreach variables appear in root completion", async () => {
 test("modern loop declarations retain the collection path", () => {
   for (const qualifier of ["let", "const"]) {
     const source = `%{ foreach (${qualifier} line of input.lines) { emit(line.product); } }`;
-    const link = navigation.linksIn(source, functions, "modern").find(item => source.slice(item.from, item.to) === "product");
+    const link = navigation.linksIn(source, functions, {}, "modern").find(item => source.slice(item.from, item.to) === "product");
     assert.equal(link?.path, "input.lines.product");
   }
 });
@@ -341,10 +341,10 @@ test("directive bindings follow catalog metadata rather than directive names", (
 });
 
 test("modern instruction names use lower camel case and preserve their binding", () => {
-  const source = "%(foreach(input.lines, line))${line.product}%(end)";
+  const source = "%(foreach (const line of input.lines))${line.product}%(end)";
   const links = navigation.linksIn(source, functions, {}, "modern");
   assert.equal(links.find(item => item.from === source.indexOf("foreach"))?.signature, "instruction.ForEach");
-  assert.equal(links.find(item => item.from === source.indexOf("line)"))?.path, "input.lines");
+  assert.equal(links.find(item => item.from === source.indexOf("line of"))?.path, "input.lines");
   assert.equal(links.find(item => item.from === source.indexOf("product"))?.path, "input.lines.product");
 });
 
@@ -403,4 +403,25 @@ test("typed literals derive enum navigation from their model rather than a built
     source.slice(item.from, item.to) === "Schedule")?.typeSignature, "demo.Schedule");
   assert.equal(navigation.linksIn(source, [], {}, "modern", [...types, { ...types[0], signature: "other.Schedule" }])
     .some(item => source.slice(item.from, item.to) === "Schedule"), false);
+});
+
+test("worker-parsed enum completion follows the typed literal model", async () => {
+  const types = [
+    { signature: "demo.Schedule", kind: "entity", properties: [{ name: "phase", typeSignature: "demo.Phase" }] },
+    { signature: "demo.Phase", kind: "enum", enumConstants: [{ name: "open" }, { name: "closed" }] }
+  ];
+  const source = "${Schedule{::o";
+  const parsed = parseEditorExpression(source.slice(2), 2).expression;
+  const completion = await navigation.completionAt(source, source.length, undefined, types, [], undefined, {}, "modern", parsed);
+  assert.equal(completion?.from, source.length - 1);
+  assert.equal(completion?.options.find(item => item.label === "open")?.detail, "demo.Phase");
+});
+
+test("worker-parsed strings cannot trigger path completion or links", async () => {
+  const source = '${"input.name"}';
+  const types = [{ signature: "demo.Input", properties: [{ name: "name", typeSignature: "string" }] }];
+  const parsed = parseEditorExpression(source.slice(2, -1), 2).expression;
+  assert.equal((await navigation.completionAt(source, source.length - 1, "demo.Input", types, [],
+    undefined, {}, "modern", parsed))?.options.length ?? 0, 0);
+  assert.deepEqual(navigation.linksIn(source, [], {}, "modern", types, "demo.Input"), []);
 });

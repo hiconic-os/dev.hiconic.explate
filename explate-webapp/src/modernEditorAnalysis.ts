@@ -1,6 +1,6 @@
-import { parseEditorExpression, parseExpression, smallestExpressionAt, type Expression } from "@dev.hiconic/platescript";
+import { expressionChildren, parseEditorExpression, parseEditorInstruction, parseExpression, smallestExpressionAt, type Expression } from "@dev.hiconic/platescript";
 import type { ExplateEnumConstant, ExplateFunction, ExplateProperty, ExplateType } from "@dev.hiconic/explate_explate-api-model";
-import { templateRanges } from "./templateSyntax";
+import { modernName, templateRanges } from "./templateSyntax";
 import type { TemplateCompletion, TemplateLink } from "./templateNavigation";
 import type { ParsedRange } from "./editorParserClient";
 
@@ -34,7 +34,7 @@ class Semantics {
     if (!signature) return;
     return this.types.find(type => type.signature === signature) ??
       (() => { const matches = this.types.filter(type => shortName(type.signature) === signature);
-        return matches.length === 1 ? matches[0] : undefined; })();
+        return new Set(matches.map(type => type.signature)).size === 1 ? matches[0] : undefined; })();
   }
   property(signature: string | undefined, name: string): ExplateProperty | undefined {
     return values<ExplateProperty>(this.type(signature)?.properties).find(property => property.name === name);
@@ -251,7 +251,7 @@ class Semantics {
         break;
       }
     }
-    for (const child of children(node)) this.link(child, scope, links);
+    for (const child of expressionChildren(node)) this.link(child, scope, links);
   }
   scopeAt(node: Expression, position: number, scope: Scope): Scope {
     if (node.kind === "block") {
@@ -270,25 +270,19 @@ class Semantics {
       const nested = new Map(scope); nested.set(node.name, this.loopBinding(node, scope));
       return this.scopeAt(node.body, position, nested);
     }
-    for (const child of children(node))
+    for (const child of expressionChildren(node))
       if (child.range.from <= position && position <= child.range.to) return this.scopeAt(child, position, scope);
     return scope;
   }
 }
 
-function children(node: Expression): Expression[] {
-  switch (node.kind) {
-    case "assign": return [node.target, node.value];
-    case "ifStatement": return [node.test, node.yes, ...(node.no ? [node.no] : [])];
-    case "while": return [node.test, node.body];
-    case "repeat": return [node.count, node.body];
-    case "switch": return [node.selector, ...node.choices.flatMap(choice => [...(choice.value ? [choice.value] : []), choice.body])];
-    case "array": case "typedCollection": return node.elements;
-    case "index": return [node.receiver, node.index];
-    case "unary": return [node.operand];
-    case "conditional": return [node.test, node.yes, node.no];
-    default: return [];
+function parentOf(root: Expression, child: Expression): Expression | undefined {
+  for (const candidate of expressionChildren(root)) {
+    if (candidate === child) return root;
+    const parent = parentOf(candidate, child);
+    if (parent) return parent;
   }
+  return undefined;
 }
 
 export function parsedModernLinks(source: string, types: ExplateType[], functions: ExplateFunction[],
@@ -297,11 +291,22 @@ export function parsedModernLinks(source: string, types: ExplateType[], function
   const semantics = new Semantics(source, types, functions, rootType);
   const links: TemplateLink[] = [], parsed: {from: number; to: number}[] = [];
   for (const range of templateRanges(source)) {
-    if (range.opening === "%(") continue;
-    const result = parseExpression(source.slice(range.from, range.to), range.from);
+    const code = source.slice(range.from, range.to);
+    const instruction = range.opening === "%(" ? parseEditorInstruction(code, range.from) : undefined;
+    const result = instruction ? { value: instruction.expression } : parseExpression(code, range.from);
     if (!result.value) continue;
     parsed.push(range);
+    const before = links.length;
     semantics.link(result.value, semantics.initial(bindingsAt(range.from)), links);
+    if (instruction?.nameRange) {
+      const { from, to } = instruction.nameRange;
+      links.splice(before, links.length - before, ...links.slice(before).filter(link => link.from !== from || link.to !== to));
+      const name = source.slice(from, to);
+      const form = functions.find(item => item.kind === "instruction" &&
+        (item.name === name || modernName(item.name) === name || values<string>(item.aliases).includes(name)));
+      if (form) links.push({ from, to, signature: form.typeSignature,
+        functionName: form.name, functionKind: "instruction" });
+    }
   }
   return { links, parsed };
 }
@@ -319,7 +324,7 @@ export function linksFromParsedModern(source: string, parsed: ParsedRange[], typ
       links.splice(before, links.length - before, ...links.slice(before).filter(link => link.from !== from || link.to !== to));
       const name = source.slice(from, to);
       const instruction = functions.find(item => item.kind === "instruction" &&
-        (item.name === name || values<string>(item.aliases).includes(name)));
+        (item.name === name || modernName(item.name) === name || values<string>(item.aliases).includes(name)));
       if (instruction) links.push({ from, to, signature: instruction.typeSignature,
         functionName: instruction.name, functionKind: "instruction" });
     }
@@ -338,6 +343,24 @@ export async function parsedModernCompletion(source: string, position: number, r
   const scope = semantics.scopeAt(expression, position, semantics.initial(bindingsAt(active.from)));
   const selected = smallestExpressionAt(expression, position);
   if (!selected) return;
+  if (selected.kind === "enum") {
+    const prefix = selected.constant === "__plate_cursor__" ? "" : selected.constant;
+    const parent = parentOf(expression, selected);
+    const owner = parent?.kind === "typed" ? semantics.type(parent.typeName) : undefined;
+    const expected = parent?.kind === "typed" && owner
+      ? Object.entries(parent.named).find(([, value]) => value === selected)?.[0]
+      : undefined;
+    const candidateTypes = selected.typeName ? [semantics.type(selected.typeName)]
+      : expected ? [semantics.type(semantics.property(owner?.signature, expected)?.typeSignature)]
+      : values<ExplateProperty>(owner?.properties).map(property => semantics.type(property.typeSignature));
+    const matching = candidateTypes.filter((type): type is ExplateType => Boolean(type?.kind === "enum" &&
+      values<ExplateEnumConstant>(type.enumConstants).some(item => item.name?.startsWith(prefix))));
+    if (new Set(matching.map(type => type.signature)).size !== 1) return;
+    const type = matching[0];
+    return { from: position - prefix.length,
+      options: values<ExplateEnumConstant>(type.enumConstants).map(item => ({ label: item.name,
+        detail: type.signature, type: "property" as const })) };
+  }
   if (selected.kind === "property") {
     const receiver = semantics.infer(selected.receiver, scope);
     const type = semantics.type(receiver.signature) ?? (receiver.signature && resolveType
