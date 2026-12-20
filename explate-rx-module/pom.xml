@@ -9,6 +9,7 @@
     <dependency><groupId>hiconic.platform.reflex</groupId><artifactId>reflex-module-api</artifactId><version>${V.hiconic.platform.reflex}</version></dependency>
     <dependency><groupId>com.braintribe.gm</groupId><artifactId>model-oracle</artifactId><version>${V.com.braintribe.gm}</version></dependency>
     <dependency><groupId>com.braintribe.gm</groupId><artifactId>json-marshaller</artifactId><version>${V.com.braintribe.gm}</version></dependency>
+    <dependency><groupId>com.braintribe.gm</groupId><artifactId>meta-model-generation</artifactId><version>${V.com.braintribe.gm}</version></dependency>
     <dependency><groupId>com.braintribe.gm</groupId><artifactId>cascading-meta-data</artifactId><version>${V.com.braintribe.gm}</version></dependency>
     <dependency><groupId>com.braintribe.gm</groupId><artifactId>essential-meta-data-model</artifactId><version>${V.com.braintribe.gm}</version></dependency>
     <dependency><groupId>com.braintribe.gm</groupId><artifactId>time-model</artifactId><version>${V.com.braintribe.gm}</version></dependency>

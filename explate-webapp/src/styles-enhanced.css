@@ -716,3 +716,4 @@ header, .tabs, aside, :root[data-theme="light"] header, :root[data-theme="light"
 .member-function-link:hover { border-color: var(--accent, #6cc9ce); }
 .member-function-link code { font-size: .95em; white-space: nowrap; }
 .member-function-link span { opacity: .8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-capability { margin: -4px 0 14px; color: var(--muted); font-size: 13px; }

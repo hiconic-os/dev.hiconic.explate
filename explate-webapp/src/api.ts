@@ -1,5 +1,5 @@
-import { EvaluateExplateHtml, EvaluateExplateDocument, ValidateExplateHtml, GetExplateCatalog, GetExplateFunctions, GetExplateType,
-  type ExplateCatalog, type ExplateDocumentResult, type ExplateFunctions, type ExplateHtmlResult, type ExplateType } from "@dev.hiconic/explate_explate-api-model";
+import { EvaluateExplateHtml, EvaluateExplateDocument, ValidateExplateHtml, GetExplateArchive, GetExplateCatalog, GetExplateFunctions, GetExplateModels, GetExplateType,
+  type ExplateArchive, type ExplateCatalog, type ExplateDocumentResult, type ExplateFunctions, type ExplateHtmlResult, type ExplateModels, type ExplateType } from "@dev.hiconic/explate_explate-api-model";
 import { remote } from "@dev.hiconic/tf.js_hc-js-api";
 // Register the expected reason subtypes before decoding an unsatisfied response.
 import "@dev.hiconic/gm_essential-reason-model";
@@ -8,6 +8,17 @@ export type ExplateDiagnostic = { from: number; to: number; message: string };
 export type RuntimeConfig = { servicesUrl: string; loginUrl?: string };
 export class ExplateRequestError extends Error {
   constructor(message: string, readonly diagnostics: ExplateDiagnostic[]) { super(message); }
+}
+
+export interface ExplateCaseSource {
+  readonly kind: "api" | "archive";
+  catalog(): Promise<ExplateCatalog>;
+  models(useCaseId: string): Promise<ExplateModels>;
+  type(useCaseId: string, typeSignature: string): Promise<ExplateType>;
+  functions(useCaseId: string): Promise<ExplateFunctions>;
+  html(useCaseId: string, source: string, syntaxDialect: "classic" | "modern"): Promise<ExplateHtmlResult>;
+  validate(useCaseId: string, source: string, syntaxDialect: "classic" | "modern"): Promise<boolean>;
+  document(useCaseId: string, docxBase64: string): Promise<ExplateDocumentResult>;
 }
 
 function collectDiagnostics(reason: any): ExplateDiagnostic[] {
@@ -22,13 +33,22 @@ function collectDiagnostics(reason: any): ExplateDiagnostic[] {
   return found;
 }
 
-export class ExplateApi {
+export class ExplateApi implements ExplateCaseSource {
+  readonly kind = "api";
   private readonly evaluator;
   constructor(readonly config: RuntimeConfig) {
     this.evaluator = remote.connect(new URL(config.servicesUrl, window.location.origin).toString().replace(/\/$/, ""))
       .evaluatorBuilder().setDefaultDomain("explate").build();
   }
   catalog() { return this.evaluate<ExplateCatalog>(GetExplateCatalog.create()); }
+  models(useCaseId: string) {
+    const request = GetExplateModels.create(); request.useCaseId = useCaseId;
+    return this.evaluate<ExplateModels>(request);
+  }
+  archive(useCaseIds: string[] = []) {
+    const request = GetExplateArchive.create(); request.useCaseIds = useCaseIds;
+    return this.evaluate<ExplateArchive>(request);
+  }
   type(useCaseId: string, typeSignature: string) {
     const request = GetExplateType.create(); request.useCaseId = useCaseId; request.typeSignature = typeSignature;
     return this.evaluate<ExplateType>(request);

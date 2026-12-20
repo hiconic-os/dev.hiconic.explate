@@ -79,6 +79,19 @@ export function detectLanguage(): Language {
   return browser in languages ? browser as Language : "en";
 }
 export function translate(language: Language, key: string): string {
+  if (["openArchive", "loadingArchive", "downloadArchive", "downloadAllArchives", "serverSource"].includes(key)) {
+    const labels: Record<Language, [string, string, string, string, string]> = {
+      de: ["Fallpaket öffnen", "Fallpaket wird geladen…", "Fallpaket herunterladen", "Alle Fälle herunterladen", "Zum Server"],
+      en: ["Open case bundle", "Loading case bundle…", "Download case bundle", "Download all cases", "Use server"],
+      pt: ["Abrir pacote de casos", "Carregando pacote…", "Baixar pacote", "Baixar todos os casos", "Usar servidor"],
+      ru: ["Открыть пакет", "Загрузка пакета…", "Скачать пакет", "Скачать все случаи", "К серверу"],
+      it: ["Apri pacchetto", "Caricamento pacchetto…", "Scarica pacchetto", "Scarica tutti i casi", "Usa server"],
+      fr: ["Ouvrir un paquet", "Chargement du paquet…", "Télécharger le paquet", "Télécharger tous les cas", "Utiliser le serveur"],
+      sk: ["Otvoriť balík", "Načítava sa balík…", "Stiahnuť balík", "Stiahnuť všetky prípady", "Použiť server"],
+      es: ["Abrir paquete", "Cargando paquete…", "Descargar paquete", "Descargar todos los casos", "Usar servidor"]
+    };
+    return labels[language][["openArchive", "loadingArchive", "downloadArchive", "downloadAllArchives", "serverSource"].indexOf(key)];
+  }
   if (key === "wysiwygCompletionKeys") return completionHelp[language];
   if (key === "evaluationBrowserHint") return {
     de: "Lokale Auswertung. Server-Experten und strukturelle Template-Anweisungen benötigen weiterhin den Server.",

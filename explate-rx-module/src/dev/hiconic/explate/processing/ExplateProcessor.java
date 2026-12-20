@@ -5,6 +5,14 @@ import java.util.Base64;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import java.util.ArrayDeque;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import java.util.stream.Collectors;
 
 import com.braintribe.codec.marshaller.json.JsonStreamMarshaller;
@@ -34,6 +42,7 @@ import com.braintribe.model.processing.meta.cmd.CmdResolver;
 import com.braintribe.model.processing.meta.oracle.EntityTypeOracle;
 import com.braintribe.model.processing.meta.oracle.EnumTypeOracle;
 import com.braintribe.model.processing.meta.oracle.ModelOracle;
+import com.braintribe.model.util.meta.NewMetaModelGeneration;
 import com.braintribe.model.processing.service.api.ServiceRequestContext;
 import com.braintribe.model.processing.service.impl.AbstractDispatchingServiceProcessor;
 import com.braintribe.model.processing.service.impl.DispatchConfiguration;
@@ -42,11 +51,13 @@ import dev.hiconic.explate.api.ExplateRegistry;
 import dev.hiconic.explate.api.ExplateFunctionHelp;
 import dev.hiconic.explate.api.ExplateUseCaseDefinition;
 import dev.hiconic.explate.model.ExplateCatalog;
+import dev.hiconic.explate.model.ExplateArchive;
 import dev.hiconic.explate.model.ExplateDocumentResult;
 import dev.hiconic.explate.model.ExplateEnumConstant;
 import dev.hiconic.explate.model.ExplateFunction;
 import dev.hiconic.explate.model.ExplateFunctions;
 import dev.hiconic.explate.model.ExplateHtmlResult;
+import dev.hiconic.explate.model.ExplateModels;
 import dev.hiconic.explate.model.ExplateProperty;
 import dev.hiconic.explate.model.ExplateType;
 import dev.hiconic.explate.model.ExplateTemplateParseError;
@@ -56,6 +67,8 @@ import dev.hiconic.explate.model.api.ValidateExplateHtml;
 import dev.hiconic.explate.model.api.EvaluateExplateDocument;
 import dev.hiconic.explate.model.api.ExplateRequest;
 import dev.hiconic.explate.model.api.GetExplateCatalog;
+import dev.hiconic.explate.model.api.GetExplateArchive;
+import dev.hiconic.explate.model.api.GetExplateModels;
 import dev.hiconic.explate.model.api.GetExplateFunctions;
 import dev.hiconic.explate.model.api.GetExplateType;
 import dev.hiconic.template.api.Template;
@@ -113,6 +126,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
                     .collect(Collectors.toMap(DirectiveFormDefinition::getDescriptorType, form -> form,
                             (first, second) -> first));
     private final ExplateRegistry registry;
+    private final java.util.concurrent.ConcurrentMap<String, ExplateModels> modelSnapshots = new java.util.concurrent.ConcurrentHashMap<>();
 
     public ExplateProcessor(ExplateRegistry registry) {
         this.registry = registry;
@@ -121,6 +135,8 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
     @Override
     protected void configureDispatching(DispatchConfiguration<ExplateRequest, Object> dispatching) {
         dispatching.register(GetExplateCatalog.T, this::catalog);
+        dispatching.register(GetExplateArchive.T, this::archive);
+        dispatching.register(GetExplateModels.T, this::models);
         dispatching.register(GetExplateType.T, this::type);
         dispatching.register(GetExplateFunctions.T, this::functions);
         dispatching.register(EvaluateExplateHtml.T, this::evaluate);
@@ -133,6 +149,87 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         catalog.setUseCases(registry.all().stream().map(this::summarize).toList());
         catalog.setDocuments(List.of());
         return catalog;
+    }
+
+    private ExplateModels models(ServiceRequestContext context, GetExplateModels request) {
+        ExplateUseCaseDefinition definition = requireCase(request.getUseCaseId());
+        return modelSnapshots.computeIfAbsent(definition.id(), ignored -> buildModels(definition));
+    }
+
+    private ExplateModels buildModels(ExplateUseCaseDefinition definition) {
+        ExplateModels result = ExplateModels.T.create();
+        // Only publish the type graph. The original models can contain unrelated application metadata;
+        // documentation metadata is projected explicitly by GetExplateType.
+        result.setInputModel(new NewMetaModelGeneration().buildMetaModel("explate:" + definition.id() + "-input",
+                definition.inputCmdResolver().getModelOracle().getTypes().asTypes().toList()));
+        result.setInstructionModel(new NewMetaModelGeneration().buildMetaModel("explate:" + definition.id() + "-instructions",
+                definition.instructionCmdResolver().getModelOracle().getTypes().asTypes().toList()));
+        return result;
+    }
+
+    private ExplateArchive archive(ServiceRequestContext context, GetExplateArchive request) {
+        List<String> ids = request.getUseCaseIds() == null || request.getUseCaseIds().isEmpty()
+                ? registry.all().stream().map(ExplateUseCaseDefinition::id).toList()
+                : request.getUseCaseIds().stream().distinct().toList();
+        if (ids.isEmpty()) throw notFound("No Explate use cases are registered");
+        JsonStreamMarshaller json = new JsonStreamMarshaller();
+        try (ByteArrayOutputStream bytes = new ByteArrayOutputStream(); ZipOutputStream zip = new ZipOutputStream(bytes, StandardCharsets.UTF_8)) {
+            String manifest = "{\"formatVersion\":1,\"caseIds\":[" + ids.stream().map(id -> "\"" + id + "\"")
+                    .collect(Collectors.joining(",")) + "]}";
+            archiveEntry(zip, "manifest.json", manifest);
+            for (String id : ids) {
+                ExplateUseCaseDefinition definition = requireCase(id);
+                String prefix = "cases/" + id + "/";
+                GetExplateModels getModels = GetExplateModels.T.create(); getModels.setUseCaseId(id);
+                ExplateModels models = models(context, getModels);
+                archiveEntry(zip, prefix + "models/input.json", json.encode(models.getInputModel()));
+                archiveEntry(zip, prefix + "models/instructions.json", json.encode(models.getInstructionModel()));
+                archiveEntry(zip, prefix + "definition.json", json.encode(summarize(definition)));
+                GetExplateFunctions getFunctions = GetExplateFunctions.T.create(); getFunctions.setUseCaseId(id);
+                archiveEntry(zip, prefix + "functions.json", json.encode(functions(context, getFunctions)));
+                archiveEntry(zip, prefix + "types.json", json.encode(archiveTypes(context, definition)));
+            }
+            zip.finish();
+            ExplateArchive result = ExplateArchive.T.create();
+            result.setFileName(ids.size() == 1 ? "explate-" + ids.getFirst() + ".zip" : "explate-cases.zip");
+            result.setZipBase64(Base64.getEncoder().encodeToString(bytes.toByteArray()));
+            return result;
+        } catch (IOException e) {
+            throw new IllegalStateException("Could not build Explate archive", e);
+        }
+    }
+
+    private List<ExplateType> archiveTypes(ServiceRequestContext context, ExplateUseCaseDefinition definition) {
+        Set<String> seen = new LinkedHashSet<>();
+        ArrayDeque<String> pending = new ArrayDeque<>();
+        pending.add(definition.inputType().getTypeSignature());
+        definition.inputCmdResolver().getModelOracle().getTypes().asGmTypes()
+                .forEach(type -> pending.add(type.getTypeSignature()));
+        definition.instructionCmdResolver().getModelOracle().getTypes().asGmTypes()
+                .forEach(type -> pending.add(type.getTypeSignature()));
+        pending.addAll(List.of("string", "integer", "long", "float", "double", "decimal", "boolean", "date",
+                "list<object>", "set<object>", "map<object,object>"));
+        List<ExplateType> result = new ArrayList<>();
+        while (!pending.isEmpty() && seen.size() < 1500) {
+            String signature = pending.removeFirst();
+            if (!seen.add(signature)) continue;
+            GetExplateType getType = GetExplateType.T.create();
+            getType.setUseCaseId(definition.id()); getType.setTypeSignature(signature);
+            try {
+                ExplateType projected = type(context, getType);
+                result.add(projected);
+                projected.getProperties().forEach(property -> pending.add(property.getTypeSignature()));
+            } catch (ReasonException ignored) {
+                // A referenced type outside the case model is not browsable in this case either.
+            }
+        }
+        return result;
+    }
+
+    private static void archiveEntry(ZipOutputStream zip, String path, String content) throws IOException {
+        zip.putNextEntry(new ZipEntry(path));
+        zip.write(content.getBytes(StandardCharsets.UTF_8));
+        zip.closeEntry();
     }
 
     private ExplateUseCase summarize(ExplateUseCaseDefinition definition) {

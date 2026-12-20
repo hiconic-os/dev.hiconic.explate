@@ -1,7 +1,8 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { BookOpen, Boxes, Braces, CalendarDays, ChevronDown, ChevronRight, CircleDot, Code2, Copy, Download, FileCode2, FileText, Hash, LayoutGrid, ListOrdered, ListTree, Moon, Play, RotateCcw, Search, Sparkles, Sun, Tags, Type as TypeIcon, Upload, X } from "lucide-solid";
 import type { ExplateEnumConstant, ExplateFunction, ExplateLocalizedText, ExplateProperty, ExplateType, ExplateUseCase } from "@dev.hiconic/explate_explate-api-model";
-import { connect, ExplateRequestError, type ExplateApi, type ExplateDiagnostic } from "./api";
+import { connect, ExplateRequestError, type ExplateApi, type ExplateCaseSource, type ExplateDiagnostic } from "./api";
+import { ArchiveCaseSource } from "./archiveSource";
 import { SourceEditor } from "./SourceEditor";
 import { WysiwygEditor } from "./WysiwygEditor";
 import { SyntaxDiagram } from "./SyntaxDiagram";
@@ -11,6 +12,7 @@ import { HighlightedCode } from "./HighlightedCode";
 import { detectLanguage, languages, translate, type Language } from "./i18n";
 import { localizedFunctionDescription, localizedFunctionGuide } from "./functionLocalization";
 import { evaluateInBrowser } from "./browserEvaluation";
+import { deployCaseModels } from "./caseModels";
 
 type Crumb = { label: string; signature: string; path?: string; property?: ExplateProperty };
 type PlayExample = { id: string; title: string; source: string; dialect: "classic" | "modern" };
@@ -44,7 +46,8 @@ const timeout = <T,>(promise: Promise<T>, ms: number, message: string): Promise<
 export function App() {
   let previewFrame: HTMLIFrameElement | undefined;
   let validationTimer: number | undefined;
-  const [api, setApi] = createSignal<ExplateApi>();
+  const [api, setApi] = createSignal<ExplateCaseSource>();
+  const [serverApi, setServerApi] = createSignal<ExplateApi>();
   const [cases, setCases] = createSignal<ExplateUseCase[]>([]);
   const [selected, setSelected] = createSignal<ExplateUseCase>();
   const [views, setViews] = createSignal<View[]>([{ kind: "overview", title: "Overview" }]);
@@ -191,7 +194,10 @@ export function App() {
   async function initialize() {
     try {
       setPhase("Connecting to demo…");
-      const client = await connect(); setApi(client);
+      let client: ExplateApi;
+      try { client = await connect(); }
+      catch { setPhase(t("openArchive")); return; }
+      setServerApi(client); setApi(client);
       setPhase("Loading use cases…");
       const catalog = await client.catalog();
       setPhase("Preparing example…");
@@ -201,6 +207,43 @@ export function App() {
       if (available.length) await choose(available.find(item => item.useCaseId === requested) ?? available[0], false);
       restoreViewFromUrl();
       updateRoute(true);
+    } catch (caught) { fail(caught); }
+  }
+
+  async function openArchive(file?: File) {
+    if (!file) return;
+    try {
+      setPhase(t("loadingArchive"));
+      const source = await ArchiveCaseSource.open(file);
+      const catalog = await source.catalog();
+      setSelected(undefined); setApi(source); setCases(list(catalog.useCases));
+      setEvaluationEngine("browser"); setViews([{ kind: "overview", title: "Overview" }]); setActive(0);
+      await choose(list(catalog.useCases)[0], false);
+      updateRoute(true);
+    } catch (caught) { fail(caught); }
+  }
+
+  async function switchToServer() {
+    const source = serverApi();
+    if (!source) return;
+    try {
+      const catalog = await source.catalog();
+      setSelected(undefined); setApi(source); setCases(list(catalog.useCases));
+      setEvaluationEngine("server"); setViews([{ kind: "overview", title: "Overview" }]); setActive(0);
+      await choose(list(catalog.useCases)[0], false);
+      updateRoute(true);
+    } catch (caught) { fail(caught); }
+  }
+
+  async function downloadArchive(allCases = false) {
+    const source = serverApi();
+    if (!source) return;
+    try {
+      const result = await source.archive(allCases || !selected() ? [] : [selected()!.useCaseId]);
+      const bytes = Uint8Array.from(atob(result.zipBase64), character => character.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes], { type: "application/zip" }));
+      const link = document.createElement("a"); link.href = url; link.download = result.fileName;
+      link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (caught) { fail(caught); }
   }
 
@@ -220,6 +263,8 @@ export function App() {
     const restoredFilter = catalogFilters.get(`${useCase.useCaseId}:${restoredKind}`);
     setFilter(restoredFilter?.text ?? ""); setFunctionCategoryFilter(restoredFilter?.category ?? "all");
     if (push) updateRoute();
+    setPhase("Loading models…");
+    await deployCaseModels(await api()!.models(useCase.useCaseId));
     await loadFunctions(useCase);
     void loadModelTypes(useCase);
     void loadLanguageTypes(useCase);
@@ -526,7 +571,7 @@ export function App() {
     setDiagnostics(caught instanceof ExplateRequestError ? caught.diagnostics : []);
   }
   function platformLoginUrl() {
-    const config = api()?.config;
+    const config = serverApi()?.config;
     if (!config) return undefined;
     const url = new URL(config.loginUrl ?? `${config.servicesUrl.replace(/\/$/, "")}/login`, window.location.origin);
     url.searchParams.set("continue", `${window.location.pathname}${window.location.search}${window.location.hash}`);
@@ -609,6 +654,10 @@ export function App() {
   return <main>
     <header><div class="brand"><span class="brand-mark"><Braces size={22} strokeWidth={2.2}/></span><div><strong>Explate</strong><small>PlateScript · {t("brandSubtitle")}</small></div></div>
       <nav><For each={cases()}>{useCase => <button class={selected()?.useCaseId === useCase.useCaseId ? "chosen" : ""} onClick={() => void choose(useCase)}><Sparkles size={14}/>{caseName(useCase)}</button>}</For></nav>
+      <label class="subtle icon-button upload-label" title={t("openArchive")}><Upload size={16}/>{t("openArchive")}<input type="file" accept=".zip,application/zip" onChange={event => void openArchive(event.currentTarget.files?.[0])}/></label>
+      <Show when={serverApi() && api()?.kind === "archive"}><button class="subtle icon-button" onClick={() => void switchToServer()}>{t("serverSource")}</button></Show>
+      <Show when={serverApi() && api()?.kind === "api"}><button class="subtle icon-button" title={t("downloadArchive")} onClick={() => void downloadArchive()}><Download size={16}/>{t("downloadArchive")}</button></Show>
+      <Show when={serverApi() && api()?.kind === "api" && cases().length > 1}><button class="subtle icon-button" title={t("downloadAllArchives")} onClick={() => void downloadArchive(true)}><Download size={16}/>{t("downloadAllArchives")}</button></Show>
       <label class="header-select"><span class="sr-only">Language</span><select aria-label="Language" value={language()} onChange={event => changeLanguage(event.currentTarget.value as Language)}><For each={Object.entries(languages)}>{([code, name]) => <option value={code}>{name}</option>}</For></select></label>
       <button class="subtle icon-button theme-toggle" aria-label={t("theme")} title={theme() === "dark" ? t("light") : t("dark")} onClick={() => changeTheme(theme() === "dark" ? "light" : "dark")}>{theme() === "dark" ? <Sun size={17}/> : <Moon size={17}/>}</button>
       <button class="subtle icon-button" onClick={() => open({ kind: "guide", title: t("guide") })}><BookOpen size={16}/>{t("guide")}</button>
@@ -666,10 +715,11 @@ export function App() {
             <select aria-label={t("examples")} title={t("examples")} value={current()?.signature ?? "default"} onChange={event => { const mode = current()?.mode ?? "source"; const example = playExamples(mode).find(item => item.id === event.currentTarget.value); if (example) open({ kind: "play", mode, title: example.title, signature: example.id, example }); }}><For each={playExamples(current()?.mode ?? "source")}>{example => <option value={example.id}>{example.title}</option>}</For></select>
             <button class="subtle icon-button" title={t("reset")} onClick={() => { editSource(current()?.example?.source ?? playExamples(current()?.mode ?? "source")[0]?.source ?? ""); setHtml(""); }}><RotateCcw size={16}/>{t("reset")}</button>
             <select class="evaluation-engine" aria-label={t("evaluationEngine")} title={evaluationEngine() === "browser" ? t("evaluationBrowserHint") : t("evaluationEngine")} value={evaluationEngine()} onChange={event => { setEvaluationEngine(event.currentTarget.value as "server" | "browser"); editSource(source()); }}>
-              <option value="server">{t("evaluationServer")}</option><option value="browser">{t("evaluationBrowser")}</option>
+              <Show when={api()?.kind === "api"}><option value="server">{t("evaluationServer")}</option></Show><option value="browser">{t("evaluationBrowser")}</option>
             </select>
             <button class="primary icon-button" disabled={busy()} onClick={() => void evaluate()}><Play size={16} fill="currentColor"/>{busy() ? t("evaluating") : t("evaluate")}</button>
           </div></div>
+          <Show when={evaluationEngine() === "browser"}><p class="browser-capability">{t("evaluationBrowserHint")}</p></Show>
           <div class="play-grid" style={`grid-template-columns:${sourcePercent()}% 10px minmax(0, 1fr)`}><section class="pane"><div class="editor-pane-head"><h3><FileCode2 size={15}/>{t("source")}</h3></div><Show when={current()?.mode === "visual"} fallback={<SourceEditor value={source()} onChange={editSource} dialect={syntaxDialect()} theme={theme()} error={error()} diagnostics={diagnostics()} rootType={selected()?.inputType} modelTypes={editorTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction} onTypeJump={jumpToType}/>}><WysiwygEditor value={source()} onChange={editSource} dialect={syntaxDialect()} theme={theme()} diagnostics={diagnostics()} rootType={selected()?.inputType} modelTypes={editorTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction} onTypeJump={jumpToType} label={t}/></Show></section>
             <div class="splitter play-splitter" role="separator" aria-label="Resize template and preview" aria-orientation="vertical" onPointerDown={resizePlay}/>
             <section class="pane result"><h3><Sparkles size={15}/>{t("result")}</h3><iframe ref={element => previewFrame = element} onLoad={updatePreview} title={t("result")} sandbox="allow-same-origin" srcdoc={'<!doctype html><html><head><meta charset="utf-8"><style>html{font:15px/1.6 system-ui,sans-serif;background:#172332;color:#e9edf4}html[data-theme=light]{color-scheme:light;background:#f8f6f0;color:#273545}body{margin:24px}a{color:#8bd4df}html[data-theme=light] a{color:#116b79}table{border-collapse:collapse}td,th{border:1px solid currentColor;padding:.4em}</style></head><body></body></html>'}/></section></div>
