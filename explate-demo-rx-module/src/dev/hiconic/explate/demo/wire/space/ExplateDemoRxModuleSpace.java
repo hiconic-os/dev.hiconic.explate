@@ -95,25 +95,28 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                 """.strip(),
                 functionHelp("input.customer.firstName", "input.lines", true), translations("sample-order")));
         explate.registry().register(new ExplateUseCaseDefinition(
-                "modern-language", "Modern language", "Explore operators, scoped bindings, conditions, loops and a silent language block.",
+                "modern-language", "PlateScript introduction", "Try expressions, operators, local variables, conditions, and both kinds of loops with one order.",
                 "code", Order.T, "html", modernFactory, inputCmd, expertCmd,
                 this::exampleOrder,
                 """
                 <article>
-                  <h1>Order ${input.number}</h1>
-                  <p>${greeting(input.customer.firstName)}</p>
-                  <p>Entity member: ${input.summary()}</p>
+                  <h1>PlateScript: order ${input.number}</h1>
+                  <h2>Values and model paths</h2>
+                  <p>Customer: ${input.customer.firstName} ${input.customer.lastName}</p>
+                  <p>First item: ${input.lines[0].product}</p>
+                  <h2>Expressions</h2>
                   <p>Arithmetic and precedence: ${2 + 3 * 4}</p>
-                  <p>String concatenation: ${"Order " + input.number}</p>
-                  <p>Conditional: ${input.total > 20 ? "High value" : "Standard"}</p>
-                  <p>Scoped constant: ${const bonus = 3; bonus + 2}</p>
-                  <p>Loop: %{
+                  <p>String composition: ${"Order " + input.number}</p>
+                  <p>Condition: ${input.total > 20 ? "High value" : "Standard"}</p>
+                  <p>Local constant: ${const bonus = 3; input.total + bonus}</p>
+                  <h2>Language loop</h2>
+                  <p>%{
                     foreach (const line of input.lines) {
                       emit(line.product);
                       emit(" ");
                     }
                   }</p>
-                  <h2>Template instruction</h2>
+                  <h2>Template loop</h2>
                   <ul>
                     <li>%(foreach (const line of input.lines))</li>
                     <li>${line.quantity} × ${line.product}</li>
@@ -185,7 +188,14 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
     private List<ExplateLocalizedText> translations(String id) {
         return switch (id) {
             case "travel-itinerary" -> List.of(tr("de", "Reiseplan", "Erkunde lokale und zonengebundene Datums-, Uhrzeit- und Zeitstempelwerte anhand einer Reise."));
-            case "modern-language" -> List.of(tr("de", "Neue Sprache", "Operatoren, lokale Bindungen, Bedingungen, Schleifen und stille Sprachblöcke ausprobieren."));
+            case "modern-language" -> List.of(
+                    tr("de", "PlateScript Einführung", "Probiere Ausdrücke, Operatoren, lokale Variablen, Bedingungen und beide Schleifenarten mit einer Bestellung aus."),
+                    tr("pt", "Introdução ao PlateScript", "Experimente expressões, operadores, variáveis locais, condições e os dois tipos de ciclos."),
+                    tr("ru", "Введение в PlateScript", "Попробуйте выражения, операторы, локальные переменные, условия и два вида циклов."),
+                    tr("it", "Introduzione a PlateScript", "Prova espressioni, operatori, variabili locali, condizioni e i due tipi di ciclo."),
+                    tr("fr", "Introduction à PlateScript", "Essayez les expressions, opérateurs, variables locales, conditions et les deux types de boucles."),
+                    tr("sk", "Úvod do PlateScriptu", "Vyskúšajte výrazy, operátory, lokálne premenné, podmienky a oba typy cyklov."),
+                    tr("es", "Introducción a PlateScript", "Prueba expresiones, operadores, variables locales, condiciones y ambos tipos de bucles."));
             case "visual-order" -> List.of(
                     tr("de", "Visuelle Bestellung", "Bearbeite Tabelle und Liste visuell und wiederhole Zeilen und Einträge aus dem Bestellmodell."),
                     tr("pt", "Pedido visual", "Edite a tabela e a lista visualmente e repita linhas e itens do modelo."),

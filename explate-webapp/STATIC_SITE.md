@@ -23,8 +23,8 @@ it is opened; on secure origins its digest is checked too.
 `public-cases.json` is the explicit publication selection. Keep the source
 archive current when publishing; the packaging command fails if a selected
 case is missing. All selected case data and resources become publicly
-downloadable. The internal `modern-language` case is deliberately absent from
-the public selection.
+downloadable. The `modern-language` case appears publicly as **PlateScript
+introduction** and shares the order demo model with `sample-order`.
 
 The `Publish Explate demo` workflow builds the app from a selected Git ref and
 packages the checked-in public archive. Pull requests produce a downloadable
