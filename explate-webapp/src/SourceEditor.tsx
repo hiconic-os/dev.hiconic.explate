@@ -1,5 +1,5 @@
 import { createEffect, onCleanup, onMount } from "solid-js";
-import { EditorView, Decoration, ViewPlugin, keymap, type DecorationSet } from "@codemirror/view";
+import { EditorView, Decoration, ViewPlugin, hoverTooltip, keymap, type DecorationSet } from "@codemirror/view";
 import { EditorSelection, StateEffect, type Range } from "@codemirror/state";
 import { syntaxHighlighting, HighlightStyle } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
@@ -11,8 +11,9 @@ import { setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import type { ExplateFunction, ExplateProperty, ExplateType } from "@dev.hiconic/explate_explate-api-model";
 import type { ExplateDiagnostic } from "./api";
 import { templateRanges } from "./templateSyntax";
-import { completionAt, linksIn } from "./templateNavigation";
+import { completionAt, linksIn, type TemplateLink } from "./templateNavigation";
 import { EditorParserClient, type ParsedRange } from "./editorParserClient";
+import { hoverLines } from "./editorHover";
 import { syntaxIndex } from "@dev.hiconic/platescript";
 
 function templateDecorations(view: EditorView, dialect: "classic" | "modern"): DecorationSet {
@@ -42,14 +43,14 @@ function templateHighlight(dialect: () => "classic" | "modern") {
   }, { decorations: plugin => plugin.decorations });
 }
 
-function linkDecorations(view: EditorView, functions: ExplateFunction[], types: ExplateType[], external: Record<string, string> = {}, dialect: "classic" | "modern" = "classic", rootType?: string, parsed?: ParsedRange[]): DecorationSet {
+function linkDecorations(view: EditorView, functions: ExplateFunction[], types: ExplateType[], external: Record<string, string> = {}, dialect: "classic" | "modern" = "classic", rootType?: string, parsed?: ParsedRange[], resolvedLinks?: TemplateLink[]): DecorationSet {
   const source = view.state.doc.toString();
   const decorations: Range<Decoration>[] = [];
   if (dialect === "modern" && parsed) for (const range of parsed)
     for (const span of syntaxIndex(range.expression))
       if (span.range.from >= range.from && span.range.to <= range.to && span.range.to > span.range.from)
         decorations.push(Decoration.mark({ class: `cm-plate-${range.instructionName?.from === span.range.from && range.instructionName?.to === span.range.to ? "instruction" : span.role}` }).range(span.range.from, span.range.to));
-  const links = linksIn(source, functions, external, dialect, types, rootType, parsed);
+  const links = resolvedLinks ?? linksIn(source, functions, external, dialect, types, rootType, parsed);
   if (dialect === "modern") for (const link of links)
     if (link.functionKind === "instruction")
       decorations.push(Decoration.mark({ class: "cm-plate-instruction" }).range(link.from, link.to));
@@ -73,7 +74,8 @@ function insertSpaces(view: EditorView): boolean {
   return true;
 }
 
-function linkHighlight(functions: () => ExplateFunction[], types: () => ExplateType[], bindings: () => Record<string, string>, dialect: () => "classic" | "modern", rootType: () => string | undefined) {
+function linkHighlight(functions: () => ExplateFunction[], types: () => ExplateType[], bindings: () => Record<string, string>, dialect: () => "classic" | "modern", rootType: () => string | undefined,
+    onParsed: (source: string, links: TemplateLink[]) => void) {
   return ViewPlugin.fromClass(class {
     decorations: DecorationSet;
     private parser = new EditorParserClient();
@@ -93,22 +95,24 @@ function linkHighlight(functions: () => ExplateFunction[], types: () => ExplateT
         return;
       }
       const source = view.state.doc.toString();
-      this.decorations = Decoration.none;
       this.timer = setTimeout(() => {
         void this.parser.links(source).then(parsed => {
           if (this.stopped || generation !== this.generation || view.state.doc.toString() !== source) return;
-          view.dispatch({ effects: setLinkDecorations.of(linkDecorations(view, functions(), types(), bindings(), dialect(), rootType(), parsed)) });
+          const links = linksIn(source, functions(), bindings(), dialect(), types(), rootType(), parsed);
+          onParsed(source, links);
+          view.dispatch({ effects: setLinkDecorations.of(linkDecorations(view, functions(), types(), bindings(), dialect(), rootType(), parsed, links)) });
         });
       }, 40);
     }
     update(update: import("@codemirror/view").ViewUpdate) {
+      if (update.docChanged) this.decorations = this.decorations.map(update.changes);
       for (const transaction of update.transactions)
         for (const effect of transaction.effects)
           if (effect.is(setLinkDecorations)) { this.decorations = effect.value; return; }
       if (update.docChanged || update.transactions.some(transaction => transaction.effects.some(effect => effect.is(refreshLinks))))
         this.schedule(update.view);
     }
-    destroy() { this.stopped = true; clearTimeout(this.timer); this.parser.cancel(); }
+    destroy() { this.stopped = true; clearTimeout(this.timer); this.parser.dispose(); }
   }, { decorations: plugin => plugin.decorations });
 }
 
@@ -175,6 +179,7 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
   onTypeJump?: (signature: string) => void }) {
   let host!: HTMLDivElement;
   let view: EditorView | undefined;
+  let hoverLinks: { source: string; links: TemplateLink[] } | undefined;
   const completionParser = new EditorParserClient();
   let pointerInside = false;
   const modifierDown = (event: KeyboardEvent) => {
@@ -206,7 +211,23 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
       doc: props.value,
       parent: host,
       extensions: [basicSetup, html(), syntaxHighlighting(colors), templateHighlight(() => props.dialect ?? "classic"),
-        linkHighlight(() => list(props.functions), () => list(props.modelTypes), () => props.bindings ?? {}, () => props.dialect ?? "classic", () => props.rootType), editorTheme,
+        linkHighlight(() => list(props.functions), () => list(props.modelTypes), () => props.bindings ?? {}, () => props.dialect ?? "classic", () => props.rootType,
+          (source, links) => { hoverLinks = { source, links }; }), editorTheme,
+        hoverTooltip((view, position) => {
+          const source = view.state.doc.toString();
+          if (!hoverLinks || hoverLinks.source !== source) return null;
+          const link = hoverLinks.links.find(item => position >= item.from && position < item.to);
+          if (!link) return null;
+          const lines = hoverLines(link, source.slice(link.from, link.to), props.rootType, list(props.modelTypes), list(props.functions));
+          if (!lines.length) return null;
+          return { pos: link.from, end: link.to, above: true, create() {
+            const dom = document.createElement("div"); dom.className = "plate-symbol-tooltip";
+            for (const [index, line] of lines.entries()) {
+              const row = document.createElement(index ? "div" : "strong"); row.textContent = line; dom.append(row);
+            }
+            return { dom };
+          } };
+        }),
         autocompletion({ override: [completions] }), keymap.of([
           { key: "Tab", run: view => acceptCompletion(view) || insertSpaces(view) },
           { key: "Shift-Tab", run: indentLess },
@@ -279,6 +300,6 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
     if (view) view.dispatch(setDiagnostics(view.state, server.length ? server : locateError(source, message, props.dialect ?? "classic")));
   });
 
-  onCleanup(() => { completionParser.cancel(); window.removeEventListener("keydown", modifierDown); window.removeEventListener("keyup", modifierUp); view?.destroy(); });
+  onCleanup(() => { completionParser.dispose(); window.removeEventListener("keydown", modifierDown); window.removeEventListener("keyup", modifierUp); view?.destroy(); });
   return <div ref={host} class="source-editor"/>;
 }

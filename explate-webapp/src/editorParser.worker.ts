@@ -2,12 +2,15 @@ import { parseEditorExpression, parseEditorInstruction, parseExpression, type Ex
 import { templateRanges } from "./templateSyntax";
 
 type ParsedRange = { from: number; to: number; expression: Expression; instructionName?: {from: number; to: number} };
-type Request = { id: number; kind: "links" | "completion"; source: string; offset?: number };
+type Request = { id: number; kind: "links" | "completion" | "cancel"; source: string; offset?: number };
 
-// Work on one template expression per turn. The worker can be terminated when
-// a newer editor revision supersedes the request, even during a long parse.
+// Work on one template expression per turn. A newer editor revision cancels
+// the current parse while keeping the worker available for its next request.
+let activeId = 0;
 self.onmessage = (event: MessageEvent<Request>) => {
   const { id, kind, source, offset = 0 } = event.data;
+  if (kind === "cancel") { activeId = 0; return; }
+  activeId = id;
   if (kind === "completion") {
     try { self.postMessage({ id, expression: parseEditorExpression(source, offset).expression }); }
     catch { self.postMessage({ id }); }
@@ -17,6 +20,7 @@ self.onmessage = (event: MessageEvent<Request>) => {
   const parsed: ParsedRange[] = [];
   let next = 0;
   const step = () => {
+    if (activeId !== id) return;
     const deadline = performance.now() + 6;
     while (next < ranges.length && performance.now() < deadline) {
       const range = ranges[next++];
@@ -33,7 +37,7 @@ self.onmessage = (event: MessageEvent<Request>) => {
       if (expression) parsed.push({ from: range.from, to: range.to, expression, instructionName });
     }
     if (next < ranges.length) setTimeout(step, 0);
-    else self.postMessage({ id, parsed });
+    else if (activeId === id) self.postMessage({ id, parsed });
   };
   step();
 };

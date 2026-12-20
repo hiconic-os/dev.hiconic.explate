@@ -425,3 +425,11 @@ test("worker-parsed strings cannot trigger path completion or links", async () =
     undefined, {}, "modern", parsed))?.options.length ?? 0, 0);
   assert.deepEqual(navigation.linksIn(source, [], {}, "modern", types, "demo.Input"), []);
 });
+
+test("typed collection names link to the collection and element types", () => {
+  const source = "${foreach (const x of list<integer>[1,2,3]) { emit(x); }}";
+  const types = [{ signature: "list<object>", kind: "collection" }, { signature: "integer", kind: "scalar" }];
+  const links = navigation.linksIn(source, [], {}, "modern", types);
+  assert.equal(links.find(item => source.slice(item.from, item.to) === "list")?.typeSignature, "list<object>");
+  assert.equal(links.find(item => source.slice(item.from, item.to) === "integer")?.typeSignature, "integer");
+});

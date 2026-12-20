@@ -2,6 +2,7 @@ import { Show, createEffect, createSignal, onCleanup } from "solid-js";
 import { templateRanges } from "./templateSyntax";
 import { completionAt, linksIn, type TemplateCompletion, type TemplateLink } from "./templateNavigation";
 import { editableTextMap, textOffset, textRange } from "./editableTextMap";
+import { hoverLines } from "./editorHover";
 import { Table2 } from "lucide-solid";
 import type { ExplateFunction, ExplateProperty, ExplateType } from "@dev.hiconic/explate_explate-api-model";
 import { EditorParserClient, type ParsedRange } from "./editorParserClient";
@@ -29,9 +30,9 @@ export function WysiwygEditor(props: {
   let completionRequest = 0;
   const completionParser = new EditorParserClient();
   const linkParser = new EditorParserClient();
-  let linkCache: { source: string; parsed: ParsedRange[] } | undefined;
+  let linkCache: { source: string; parsed: ParsedRange[]; links: TemplateLink[] } | undefined;
   let pendingLinkSource = "";
-  onCleanup(() => { completionParser.cancel(); linkParser.cancel(); });
+  onCleanup(() => { completionParser.dispose(); linkParser.dispose(); });
   let hoveredLink: TemplateLink | undefined;
   let imageTarget: HTMLImageElement | undefined;
   let imageRange: Range | undefined;
@@ -42,6 +43,7 @@ export function WysiwygEditor(props: {
   const [completion, setCompletion] = createSignal<{ result: TemplateCompletion; to: number; left: number; top: number }>();
   const [completionIndex, setCompletionIndex] = createSignal(0);
   const [linkMark, setLinkMark] = createSignal<{ left: number; top: number; width: number; height: number }>();
+  const [symbolHover, setSymbolHover] = createSignal<{ left: number; top: number; lines: string[] }>();
   const [imageEditing, setImageEditing] = createSignal(false);
   const [imageExpression, setImageExpression] = createSignal("");
   const [imageAlt, setImageAlt] = createSignal("");
@@ -178,11 +180,11 @@ export function WysiwygEditor(props: {
     registry.set("explate-instruction", new HighlightCtor(...instruction));
     registry.set("explate-delimiter", new HighlightCtor(...delimiters));
     pendingLinkSource = map.source;
-    linkCache = undefined;
     linkParser.cancel();
     void linkParser.links(map.source).then(parsed => {
       if (!document.body || editableTextMap(document.body).source !== map.source) return;
-      linkCache = { source: map.source, parsed };
+      linkCache = { source: map.source, parsed,
+        links: linksIn(map.source, props.functions, {}, props.dialect ?? "classic", props.modelTypes, props.rootType, parsed) };
       const byRole = new Map<SyntaxRole, Range[]>();
       for (const expression of parsed) for (const span of syntaxIndex(expression.expression)) {
         if (span.range.from < expression.from || span.range.to > expression.to) continue;
@@ -296,7 +298,7 @@ export function WysiwygEditor(props: {
 
   function hoverLink(event: MouseEvent) {
     const document = doc();
-    if (!document?.body || !(event.ctrlKey || event.metaKey)) {
+    if (!document?.body) {
       clearHoveredLink(); return;
     }
     const position = document.caretPositionFromPoint?.(event.clientX, event.clientY);
@@ -313,29 +315,35 @@ export function WysiwygEditor(props: {
         linkParser.cancel();
         void linkParser.links(map.source).then(parsed => {
           if (pendingLinkSource !== map.source) return;
-          linkCache = { source: map.source, parsed };
+          linkCache = { source: map.source, parsed,
+            links: linksIn(map.source, props.functions, {}, props.dialect ?? "classic", props.modelTypes, props.rootType, parsed) };
           hoverLink(event);
         });
       }
       return;
     }
     const at = textOffset(map, node, offset);
-    const link = at === undefined ? undefined : linksIn(map.source, props.functions, {}, props.dialect ?? "classic", props.modelTypes, props.rootType, linkCache?.parsed).find(item => at >= item.from && at <= item.to);
+    const link = at === undefined ? undefined : linkCache?.links.find(item => at >= item.from && at <= item.to);
     if (!link) { clearHoveredLink(); return; }
     const range = textRange(document, map, link.from, link.to);
     if (!range) return;
     hoveredLink = link;
-    document.body.style.cursor = "pointer";
+    document.body.style.cursor = event.ctrlKey || event.metaKey ? "pointer" : "";
     const rect = range.getBoundingClientRect();
     const frameRect = frame.getBoundingClientRect();
     const hostRect = host.getBoundingClientRect();
-    setLinkMark({ left: frameRect.left - hostRect.left + rect.left,
-      top: frameRect.top - hostRect.top + rect.bottom - 1, width: rect.width, height: 1 });
+    const left = frameRect.left - hostRect.left + rect.left;
+    const top = frameRect.top - hostRect.top + rect.bottom;
+    const lines = hoverLines(link, map.source.slice(link.from, link.to), props.rootType, props.modelTypes, props.functions);
+    setSymbolHover(previous => previous?.left === left && previous.top === top + 5 && previous.lines.join("\n") === lines.join("\n")
+      ? previous : lines.length ? { left, top: top + 5, lines } : undefined);
+    setLinkMark(event.ctrlKey || event.metaKey ? { left, top: top - 1, width: rect.width, height: 1 } : undefined);
   }
 
   function clearHoveredLink() {
     hoveredLink = undefined;
     setLinkMark(undefined);
+    setSymbolHover(undefined);
     if (doc()?.body) doc()!.body.style.cursor = "";
   }
 
@@ -725,6 +733,9 @@ export function WysiwygEditor(props: {
         document.body.addEventListener("blur", emit, true);
       }}/>
     {linkMark() && <div class="wysiwyg-link-mark" style={`left:${linkMark()!.left}px;top:${linkMark()!.top}px;width:${linkMark()!.width}px;height:${linkMark()!.height}px`}/>}
+    {symbolHover() && <div class="wysiwyg-symbol-tooltip plate-symbol-tooltip" style={`left:${symbolHover()!.left}px;top:${symbolHover()!.top}px`}>
+      <strong>{symbolHover()!.lines[0]}</strong>{symbolHover()!.lines.slice(1).map(line => <div>{line}</div>)}
+    </div>}
     {completion() && <div class="wysiwyg-completion" role="listbox" style={`left:${completion()!.left}px;top:${completion()!.top}px`}>
       {completion()!.result.options.map((option, index) => <button role="option" aria-selected={completionIndex() === index} class={completionIndex() === index ? "active" : ""} onMouseEnter={() => setCompletionIndex(index)} onPointerDown={event => event.preventDefault()} onClick={() => accept(index)}>
         <span>{option.label}</span><small>{option.type === "member" ? `${props.label("memberFunctions")} · ${option.detail ?? ""}` : option.detail}</small>

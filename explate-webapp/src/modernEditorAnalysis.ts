@@ -184,6 +184,17 @@ class Semantics {
           this.link(argument, scope, links, this.property(type?.signature, name)?.typeSignature);
         return;
       }
+      case "typedCollection": {
+        const [collection, element] = node.syntax?.filter(span => span.role === "type") ?? [];
+        const collectionType = this.type(`${node.collection}<object>`) ?? this.type(`${node.collection}<${node.elementType}>`);
+        const elementType = this.type(node.elementType);
+        if (collection && collectionType) add(collection.range.from, collection.range.to,
+          { typeSignature: collectionType.signature });
+        if (element && elementType) add(element.range.from, element.range.to,
+          { typeSignature: elementType.signature });
+        for (const expression of node.elements) this.link(expression, scope, links, node.elementType);
+        return;
+      }
       case "enum": {
         const type = this.type(node.typeName ?? expected);
         if (type?.kind !== "enum" || !values<ExplateEnumConstant>(type.enumConstants).some(item => item.name === node.constant)) return;

@@ -16,7 +16,7 @@ export class EditorParserClient {
         this.pending.delete(event.data.id);
         callback?.(event.data);
       };
-      this.worker.onerror = () => this.cancel();
+      this.worker.onerror = () => this.dispose();
     }
     return this.worker;
   }
@@ -38,6 +38,12 @@ export class EditorParserClient {
   }
 
   cancel(): void {
+    this.worker?.postMessage({ id: 0, kind: "cancel", source: "" });
+    for (const resolve of this.pending.values()) resolve({});
+    this.pending.clear();
+  }
+
+  dispose(): void {
     this.worker?.terminate();
     this.worker = undefined;
     for (const resolve of this.pending.values()) resolve({});

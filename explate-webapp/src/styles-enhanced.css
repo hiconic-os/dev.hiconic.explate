@@ -164,6 +164,11 @@ aside p { line-height: 1.65; color: #a4b5c8; }
   letter-spacing: .01em;
 }
 .play-grid .pane h3 svg { color: #7fbac8; }
+.result-tabs { display: flex; align-items: stretch; flex: none; min-height: 43px; padding: 3px 8px; gap: 4px; border-bottom: 1px solid var(--border); }
+.result-tabs button { display: inline-flex; align-items: center; gap: 7px; padding: 6px 10px; border-radius: 5px; font-size: 12px; color: var(--text-secondary); }
+.result-tabs button.active { background: var(--accent-soft); color: var(--accent); }
+.result-tabs button svg { flex: none; }
+.pane-code-source { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 16px; white-space: pre; tab-size: 2; color: var(--text); background: var(--editor-bg); font: 13px/1.6 "JetBrains Mono Variable", ui-monospace, monospace; scrollbar-width: thin; }
 .source-editor { flex: 1; min-height: 0; overflow: hidden; }
 .source-editor .cm-editor { height: 100%; }
 .source-editor .cm-scroller { overflow: auto; scrollbar-width: thin; }
@@ -410,6 +415,10 @@ header nav button { gap: 6px; padding: 8px 9px; }
 .source-editor .cm-diagnostic { color: #f5dfdf; background: #3a202a; border: 1px solid #a85867; border-radius: 5px; padding: 7px 10px; }
 .source-editor .cm-diagnosticText { color: inherit; }
 .source-editor .cm-lintRange-error { text-decoration-color: #fa8494; }
+.plate-symbol-tooltip { padding: 8px 11px; max-width: min(520px, 85vw); border-radius: 6px; background: var(--surface-raised); color: var(--text); border: 1px solid var(--border); box-shadow: 0 10px 24px #0005; font: 12px/1.5 "JetBrains Mono Variable", monospace; overflow-wrap: anywhere; }
+.plate-symbol-tooltip strong { display: block; color: var(--cm-output); margin-bottom: 3px; }
+.plate-symbol-tooltip div { color: var(--muted); }
+.wysiwyg-symbol-tooltip { position: absolute; z-index: 20; pointer-events: none; }
 :root[data-theme="light"] .source-editor .cm-tooltip { background: #fbfcf8; color: #263d47; border-color: #91aba8; box-shadow: 0 12px 28px #29453a33; }
 :root[data-theme="light"] .source-editor .cm-tooltip-autocomplete > ul > li { color: #29444c; }
 :root[data-theme="light"] .source-editor .cm-tooltip-autocomplete > ul > li[aria-selected] { background: #d2e7dc; color: #1d4147; }
