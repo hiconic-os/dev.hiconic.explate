@@ -12,6 +12,7 @@ import type { ExplateFunction, ExplateProperty, ExplateType } from "@dev.hiconic
 import type { ExplateDiagnostic } from "./api";
 import { functionReferences, templateRanges, unquoted } from "./templateSyntax";
 import { completionAt, linksIn } from "./templateNavigation";
+import { EditorParserClient, type ParsedRange } from "./editorParserClient";
 
 function templateDecorations(view: EditorView, dialect: "classic" | "modern", functions: ExplateFunction[]): DecorationSet {
   const source = view.state.doc.toString();
@@ -63,11 +64,11 @@ function templateHighlight(dialect: () => "classic" | "modern", functions: () =>
   }, { decorations: plugin => plugin.decorations });
 }
 
-function linkDecorations(view: EditorView, functions: ExplateFunction[], types: ExplateType[], external: Record<string, string> = {}, dialect: "classic" | "modern" = "classic"): DecorationSet {
+function linkDecorations(view: EditorView, functions: ExplateFunction[], types: ExplateType[], external: Record<string, string> = {}, dialect: "classic" | "modern" = "classic", rootType?: string, parsed?: ParsedRange[]): DecorationSet {
   const source = view.state.doc.toString();
-  const decorations: Range<Decoration>[] = linksIn(source, functions, external, dialect, types).map(link => Decoration.mark({
+  const decorations: Range<Decoration>[] = linksIn(source, functions, external, dialect, types, rootType, parsed).map(link => Decoration.mark({
     class: link.path ? "cm-path-link-inline" : link.typeSignature ? "cm-type-link-inline" : "cm-function-link-inline",
-    attributes: link.path ? { "data-path": link.path } : link.typeSignature ? { "data-type": link.typeSignature } : { "data-function": link.signature ?? "",
+    attributes: link.declarationFrom !== undefined ? { "data-declaration": String(link.declarationFrom) } : link.path ? { "data-path": link.path } : link.typeSignature ? { "data-type": link.typeSignature } : { "data-function": link.signature ?? "",
       "data-member-receiver": link.memberReceiverPath ?? "",
       "data-function-name": link.functionName ?? "", "data-function-kind": link.functionKind ?? "" }
   }).range(link.from, link.to));
@@ -75,6 +76,7 @@ function linkDecorations(view: EditorView, functions: ExplateFunction[], types: 
 }
 
 const refreshLinks = StateEffect.define<void>();
+const setLinkDecorations = StateEffect.define<DecorationSet>();
 
 function insertSpaces(view: EditorView): boolean {
   view.dispatch(view.state.update(view.state.changeByRange(range => ({
@@ -84,14 +86,42 @@ function insertSpaces(view: EditorView): boolean {
   return true;
 }
 
-function linkHighlight(functions: () => ExplateFunction[], types: () => ExplateType[], bindings: () => Record<string, string>, dialect: () => "classic" | "modern") {
+function linkHighlight(functions: () => ExplateFunction[], types: () => ExplateType[], bindings: () => Record<string, string>, dialect: () => "classic" | "modern", rootType: () => string | undefined) {
   return ViewPlugin.fromClass(class {
     decorations: DecorationSet;
-    constructor(view: EditorView) { this.decorations = linkDecorations(view, functions(), types(), bindings(), dialect()); }
-    update(update: import("@codemirror/view").ViewUpdate) {
-      if (update.docChanged || update.transactions.some(transaction => transaction.effects.some(effect => effect.is(refreshLinks))))
-        this.decorations = linkDecorations(update.view, functions(), types(), bindings(), dialect());
+    private parser = new EditorParserClient();
+    private timer?: ReturnType<typeof setTimeout>;
+    private generation = 0;
+    private stopped = false;
+    constructor(view: EditorView) {
+      this.decorations = Decoration.none;
+      this.schedule(view);
     }
+    private schedule(view: EditorView) {
+      const generation = ++this.generation;
+      clearTimeout(this.timer);
+      this.parser.cancel();
+      if (dialect() !== "modern" || !rootType()) {
+        this.decorations = linkDecorations(view, functions(), types(), bindings(), dialect(), rootType());
+        return;
+      }
+      const source = view.state.doc.toString();
+      this.decorations = Decoration.none;
+      this.timer = setTimeout(() => {
+        void this.parser.links(source).then(parsed => {
+          if (this.stopped || generation !== this.generation || view.state.doc.toString() !== source) return;
+          view.dispatch({ effects: setLinkDecorations.of(linkDecorations(view, functions(), types(), bindings(), dialect(), rootType(), parsed)) });
+        });
+      }, 40);
+    }
+    update(update: import("@codemirror/view").ViewUpdate) {
+      for (const transaction of update.transactions)
+        for (const effect of transaction.effects)
+          if (effect.is(setLinkDecorations)) { this.decorations = effect.value; return; }
+      if (update.docChanged || update.transactions.some(transaction => transaction.effects.some(effect => effect.is(refreshLinks))))
+        this.schedule(update.view);
+    }
+    destroy() { this.stopped = true; clearTimeout(this.timer); this.parser.cancel(); }
   }, { decorations: plugin => plugin.decorations });
 }
 
@@ -156,6 +186,7 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
   onTypeJump?: (signature: string) => void }) {
   let host!: HTMLDivElement;
   let view: EditorView | undefined;
+  const completionParser = new EditorParserClient();
   let pointerInside = false;
   const modifierDown = (event: KeyboardEvent) => {
     if (pointerInside && (event.key === "Control" || event.key === "Meta")) host.classList.add("mod-link");
@@ -165,8 +196,17 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
   };
 
   async function completions(context: CompletionContext) {
+    let parsed;
+    if ((props.dialect ?? "classic") === "modern") {
+      const active = templateRanges(context.state.doc.toString().slice(0, context.pos)).at(-1);
+      if (active && active.to === context.pos && active.opening !== "%(") {
+        completionParser.cancel();
+        parsed = await completionParser.completion(context.state.doc.sliceString(active.from, context.pos), active.from);
+        if (context.aborted) return null;
+      }
+    }
     const result = await completionAt(context.state.doc.toString(), context.pos, props.rootType,
-      list(props.modelTypes), list(props.functions), props.resolveType, props.bindings, props.dialect ?? "classic");
+      list(props.modelTypes), list(props.functions), props.resolveType, props.bindings, props.dialect ?? "classic", parsed);
     return result ?? null;
   }
 
@@ -177,7 +217,7 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
       doc: props.value,
       parent: host,
       extensions: [basicSetup, html(), syntaxHighlighting(colors), templateHighlight(() => props.dialect ?? "classic", () => list(props.functions)),
-        linkHighlight(() => list(props.functions), () => list(props.modelTypes), () => props.bindings ?? {}, () => props.dialect ?? "classic"), editorTheme,
+        linkHighlight(() => list(props.functions), () => list(props.modelTypes), () => props.bindings ?? {}, () => props.dialect ?? "classic", () => props.rootType), editorTheme,
         autocompletion({ override: [completions] }), keymap.of([
           { key: "Tab", run: view => acceptCompletion(view) || insertSpaces(view) },
           { key: "Shift-Tab", run: indentLess },
@@ -188,6 +228,13 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
           click: event => {
             if (!event.ctrlKey && !event.metaKey) return false;
             const target = event.target as HTMLElement;
+            const declaration = target.closest<HTMLElement>("[data-declaration]")?.dataset.declaration;
+            if (declaration !== undefined) {
+              const from = Number(declaration);
+              view?.dispatch({ selection: { anchor: from }, scrollIntoView: true });
+              view?.focus();
+              event.preventDefault(); return true;
+            }
             const path = target.closest<HTMLElement>(".cm-path-link-inline")?.dataset.path;
             if (path) props.onJump?.(path);
             else {
@@ -227,7 +274,7 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
   });
 
   createEffect(() => {
-    props.functions; props.modelTypes; props.bindings; props.dialect;
+    props.functions; props.modelTypes; props.bindings; props.dialect; props.rootType;
     view?.dispatch({ effects: refreshLinks.of() });
   });
 
@@ -242,6 +289,6 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
     if (view) view.dispatch(setDiagnostics(view.state, server.length ? server : locateError(source, message)));
   });
 
-  onCleanup(() => { window.removeEventListener("keydown", modifierDown); window.removeEventListener("keyup", modifierUp); view?.destroy(); });
+  onCleanup(() => { completionParser.cancel(); window.removeEventListener("keydown", modifierDown); window.removeEventListener("keyup", modifierUp); view?.destroy(); });
   return <div ref={host} class="source-editor"/>;
 }

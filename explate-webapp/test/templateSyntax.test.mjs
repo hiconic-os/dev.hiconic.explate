@@ -107,6 +107,32 @@ test("modern for links its form, declaration and body path without leaking the b
   assert.equal(completion?.options.find(item => item.label === "product")?.type, "property");
 });
 
+test("modern AST navigation follows computed receivers and scoped foreach variables", async () => {
+  const date = { signature: "LocalDate", memberFunctions: [
+    { name: "plus", typeSignature: "function.DatePlus", resultType: "LocalDate", operatorSymbol: "+" },
+    { name: "format", typeSignature: "function.DateFormat", resultType: "string" }
+  ] };
+  const types = [
+    { signature: "Order", properties: [
+      { name: "date", typeSignature: "LocalDate" },
+      { name: "lines", typeSignature: "list<OrderLine>" }
+    ] },
+    { signature: "OrderLine", properties: [{ name: "product", typeSignature: "string" }] },
+    date, { signature: "TimeSpan", properties: [] }
+  ];
+  const source = '${(input.date + TimeSpan{5}).format("yyyy")} %{ foreach (const line of input.lines) { emit(line.product); } }';
+  const links = navigation.linksIn(source, functions, {}, "modern", types, "Order");
+  assert.equal(links.find(item => item.from === source.indexOf("format"))?.signature, "function.DateFormat");
+  assert.equal(links.find(item => item.from === source.indexOf("TimeSpan"))?.typeSignature, "TimeSpan");
+  assert.equal(links.find(item => item.from === source.indexOf("line.product") + 5)?.path, "input.lines.product");
+  const prefix = '${(input.date + TimeSpan{5}).for';
+  const completion = await navigation.completionAt(prefix, prefix.length, "Order", types, functions, undefined, {}, "modern");
+  assert.equal(completion?.options.find(item => item.label === "format()")?.type, "member");
+  const loopPrefix = '%{ foreach (const line of input.lines) { emit(line.';
+  const loopCompletion = await navigation.completionAt(loopPrefix, loopPrefix.length, "Order", types, functions, undefined, {}, "modern");
+  assert.equal(loopCompletion?.options.find(item => item.label === "product")?.type, "property");
+});
+
 test("links nested functions and block instructions at their exact source positions", () => {
   const source = '%(for-each input.lines line)\n${(format-number (add line.quantity 1) "#,##0.00")}\n%(if line.active)';
   assert.deepEqual(links(source), [

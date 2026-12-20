@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { HiconicTypeCatalog, PlateParseTask, PlateEvaluationTask, evaluateExpression, evaluateTemplate, evaluateTemplateAsync, parseExpression,
-  parseTemplate, validateExpression } from "../build/index.js";
+  parseTemplate, parseEditorExpression, smallestExpressionAt, validateExpression } from "../build/index.js";
 import { Resource } from "@dev.hiconic/gm_gm-core-api";
 import { parseForeachInstruction } from "../build/foreachSyntax.js";
 
@@ -24,6 +24,16 @@ test("the parser resumes across tiny source slices without losing positions", ()
   assert.ok(steps > 5);
   assert.deepEqual(state.result, parseTemplate(source));
   assert.equal(state.result.value.segments[1].range.from, 3);
+});
+
+test("editor parsing preserves receiver structure while the caret expression is unfinished", () => {
+  const source = "(input.date + TimeSpan{5, ::day}).for";
+  const parsed = parseEditorExpression(source);
+  assert.deepEqual(parsed.reasons, []);
+  const selected = smallestExpressionAt(parsed.expression, source.length);
+  assert.equal(selected.kind, "property");
+  assert.equal(selected.name, "for");
+  assert.equal(selected.receiver.kind, "binary");
 });
 
 test("native evaluation escapes HTML and preserves plain text", () => {

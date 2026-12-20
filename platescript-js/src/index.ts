@@ -484,4 +484,6 @@ export { evaluateExpression, evaluateTemplate, evaluateHtmlDom, validateExpressi
 export { evaluateTemplateAsync, PlateExpressionContinuation } from "./continuation.js";
 export { HiconicTypeCatalog } from "./hiconic.js";
 export { expandHtmlStructure } from "./html.js";
+export { parseEditorExpression, expressionChildren, smallestExpressionAt } from "./editor.js";
+export type { EditorExpression } from "./editor.js";
 export type { HiconicReflectedType, HiconicTypeReflection } from "./hiconic.js";

@@ -1,0 +1,61 @@
+import { parseExpression, type Expression, type PlateReason } from "./index.js";
+
+export type EditorExpression = { expression?: Expression; reasons: PlateReason[]; cursor: number; synthetic: boolean };
+
+/** Parse the text up to the caret. Missing closing delimiters are supplied only in this throwaway parse. */
+export function parseEditorExpression(source: string, offset = 0): EditorExpression {
+  const cursor = offset + source.length;
+  const stack: string[] = [];
+  let quote = "", escaped = false;
+  for (const char of source) {
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === quote) quote = "";
+      continue;
+    }
+    if (char === "\"" || char === "'") { quote = char; continue; }
+    if (char === "(") stack.push(")");
+    else if (char === "[") stack.push("]");
+    else if (char === "{") stack.push("}");
+    else if (char === stack.at(-1)) stack.pop();
+  }
+  if (quote) return { reasons: [], cursor, synthetic: false };
+  const needsOperand = /(?:[.!,=+*/%?:<>-]|\bof|\bin)$/.test(source.trimEnd());
+  const prefix = needsOperand ? "__plate_cursor__" : "";
+  const candidate = source + prefix + stack.reverse().join("");
+  const parsed = parseExpression(candidate, offset);
+  return { expression: parsed.value, reasons: parsed.reasons, cursor, synthetic: Boolean(prefix || stack.length) };
+}
+
+export function expressionChildren(node: Expression): Expression[] {
+  switch (node.kind) {
+    case "block": return node.expressions;
+    case "declare": return node.definition.content && "kind" in node.definition.content ? [node.definition.content as Expression] : [];
+    case "bind": return [node.value];
+    case "assign": return [node.target, node.value];
+    case "ifStatement": return [node.test, node.yes, ...(node.no ? [node.no] : [])];
+    case "forEach": return [node.source, node.body];
+    case "while": return [node.test, node.body];
+    case "repeat": return [node.count, node.body];
+    case "switch": return [node.selector, ...node.choices.flatMap(choice => [...(choice.value ? [choice.value] : []), choice.body])];
+    case "array": case "typedCollection": return node.elements;
+    case "unary": return [node.operand];
+    case "binary": return [node.left, node.right];
+    case "conditional": return [node.test, node.yes, node.no];
+    case "property": return [node.receiver];
+    case "index": return [node.receiver, node.index];
+    case "call": return [...(node.receiver ? [node.receiver] : []), ...node.args];
+    case "typed": return [...node.positional, ...Object.values(node.named)];
+    default: return [];
+  }
+}
+
+export function smallestExpressionAt(root: Expression, position: number): Expression | undefined {
+  if (position < root.range.from || position > root.range.to) return;
+  for (const child of expressionChildren(root)) {
+    const nested = smallestExpressionAt(child, position);
+    if (nested) return nested;
+  }
+  return root;
+}

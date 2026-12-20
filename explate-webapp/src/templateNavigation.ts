@@ -1,7 +1,10 @@
 import type { ExplateEnumConstant, ExplateFunction, ExplateProperty, ExplateType } from "@dev.hiconic/explate_explate-api-model";
 import { functionReferences, modernName, templateRanges, unquoted } from "./templateSyntax";
+import { linksFromParsedModern, parsedModernCompletion, parsedModernLinks } from "./modernEditorAnalysis";
+import type { ParsedRange } from "./editorParserClient";
+import type { Expression } from "@dev.hiconic/platescript";
 
-export type TemplateLink = { from: number; to: number; path?: string; signature?: string; typeSignature?: string; functionName?: string; functionKind?: string; memberReceiverPath?: string };
+export type TemplateLink = { from: number; to: number; path?: string; signature?: string; typeSignature?: string; functionName?: string; functionKind?: string; memberReceiverPath?: string; declarationFrom?: number };
 export type TemplateCompletion = { from: number; options: { label: string; detail?: string; type: "property" | "function" | "member" }[] };
 
 // A grouped expression keeps the type of its left operand for the temporal
@@ -197,10 +200,11 @@ export function canonicalPath(path: string, bindings: Map<string, string>): stri
   return base ? [base, ...parts].join(".") : undefined;
 }
 
-export function linksIn(source: string, functions: ExplateFunction[], external: Record<string, string> = {}, dialect: "classic" | "modern" = "classic", types: ExplateType[] = []): TemplateLink[] {
+export function linksIn(source: string, functions: ExplateFunction[], external: Record<string, string> = {}, dialect: "classic" | "modern" = "classic", types: ExplateType[] = [], rootType?: string, preParsed?: ParsedRange[]): TemplateLink[] {
   const references = functionReferences(source, functions, dialect);
   const links: TemplateLink[] = references.map(item => ({ ...item }));
   for (const range of templateRanges(source)) {
+    if (preParsed?.some(parsed => parsed.from === range.from && parsed.to === range.to)) continue;
     const code = unquoted(source.slice(range.from, range.to));
     if (dialect === "modern") {
       for (const match of code.matchAll(/\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\{/g)) {
@@ -266,12 +270,25 @@ export function linksIn(source: string, functions: ExplateFunction[], external: 
       }
     }
   }
+  if (dialect === "modern" && rootType) {
+    if (preParsed) return [...links.filter(link => !preParsed.some(range => link.from >= range.from && link.to <= range.to)),
+      ...linksFromParsedModern(source, preParsed, types, functions, rootType,
+        position => bindingsAt(source, position, functions, external, dialect))];
+    const ast = parsedModernLinks(source, types, functions, rootType,
+      position => bindingsAt(source, position, functions, external, dialect));
+    return [...links.filter(link => !ast.parsed.some(range => link.from >= range.from && link.to <= range.to)), ...ast.links];
+  }
   return links;
 }
 
 export async function completionAt(source: string, position: number, rootType: string | undefined,
     modelTypes: ExplateType[], functions: ExplateFunction[], resolveType?: (signature: string) => Promise<ExplateType>,
-    external: Record<string, string> = {}, dialect: "classic" | "modern" = "classic"): Promise<TemplateCompletion | undefined> {
+    external: Record<string, string> = {}, dialect: "classic" | "modern" = "classic", parsedExpression?: Expression): Promise<TemplateCompletion | undefined> {
+  if (dialect === "modern" && rootType) {
+    const parsed = await parsedModernCompletion(source, position, rootType, modelTypes, functions, resolveType,
+      at => bindingsAt(source, at, functions, external, dialect), parsedExpression);
+    if (parsed?.options.length) return parsed;
+  }
   const active = templateRanges(source.slice(0, position)).at(-1);
   if (!active || active.to !== position) return;
   const code = unquoted(source.slice(active.from, position));

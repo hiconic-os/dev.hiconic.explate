@@ -1,9 +1,10 @@
-import { Show, createEffect, createSignal } from "solid-js";
+import { Show, createEffect, createSignal, onCleanup } from "solid-js";
 import { templateRanges } from "./templateSyntax";
 import { completionAt, linksIn, type TemplateCompletion, type TemplateLink } from "./templateNavigation";
 import { editableTextMap, textOffset, textRange } from "./editableTextMap";
 import { Table2 } from "lucide-solid";
 import type { ExplateFunction, ExplateProperty, ExplateType } from "@dev.hiconic/explate_explate-api-model";
+import { EditorParserClient, type ParsedRange } from "./editorParserClient";
 
 type Unit = "tr" | "td" | "li";
 
@@ -25,6 +26,11 @@ export function WysiwygEditor(props: {
   let currentSource = "";
   let selectedNode: Node | null = null;
   let completionRequest = 0;
+  const completionParser = new EditorParserClient();
+  const linkParser = new EditorParserClient();
+  let linkCache: { source: string; parsed: ParsedRange[] } | undefined;
+  let pendingLinkSource = "";
+  onCleanup(() => { completionParser.cancel(); linkParser.cancel(); });
   let hoveredLink: TemplateLink | undefined;
   let imageTarget: HTMLImageElement | undefined;
   let imageRange: Range | undefined;
@@ -194,7 +200,16 @@ export function WysiwygEditor(props: {
     const map = editableTextMap(document.body);
     const to = textOffset(map, selection.anchorNode, selection.anchorOffset);
     if (to === undefined) { setCompletion(undefined); return; }
-    const result = await completionAt(map.source, to, props.rootType, props.modelTypes, props.functions, props.resolveType, {}, props.dialect ?? "classic");
+    let parsed;
+    if ((props.dialect ?? "classic") === "modern") {
+      const active = templateRanges(map.source.slice(0, to)).at(-1);
+      if (active && active.to === to && active.opening !== "%(") {
+        completionParser.cancel();
+        parsed = await completionParser.completion(map.source.slice(active.from, to), active.from);
+        if (request !== completionRequest) return;
+      }
+    }
+    const result = await completionAt(map.source, to, props.rootType, props.modelTypes, props.functions, props.resolveType, {}, props.dialect ?? "classic", parsed);
     if (request !== completionRequest) return;
     if (!result) { setCompletion(undefined); return; }
     const prefix = map.source.slice(result.from, to).toLowerCase();
@@ -252,8 +267,21 @@ export function WysiwygEditor(props: {
     const offset = position?.offset ?? fallback?.startOffset;
     if (!node || offset === undefined) { clearHoveredLink(); return; }
     const map = editableTextMap(document.body);
+    if ((props.dialect ?? "classic") === "modern" && linkCache?.source !== map.source) {
+      clearHoveredLink();
+      if (pendingLinkSource !== map.source) {
+        pendingLinkSource = map.source;
+        linkParser.cancel();
+        void linkParser.links(map.source).then(parsed => {
+          if (pendingLinkSource !== map.source) return;
+          linkCache = { source: map.source, parsed };
+          hoverLink(event);
+        });
+      }
+      return;
+    }
     const at = textOffset(map, node, offset);
-    const link = at === undefined ? undefined : linksIn(map.source, props.functions, {}, props.dialect ?? "classic", props.modelTypes).find(item => at >= item.from && at <= item.to);
+    const link = at === undefined ? undefined : linksIn(map.source, props.functions, {}, props.dialect ?? "classic", props.modelTypes, props.rootType, linkCache?.parsed).find(item => at >= item.from && at <= item.to);
     if (!link) { clearHoveredLink(); return; }
     const range = textRange(document, map, link.from, link.to);
     if (!range) return;
@@ -618,7 +646,16 @@ export function WysiwygEditor(props: {
         document.body.addEventListener("click", event => {
           if (!(event.ctrlKey || event.metaKey) || !hoveredLink) return;
           event.preventDefault();
-          if (hoveredLink.path) props.onJump?.(hoveredLink.path);
+          if (hoveredLink.declarationFrom !== undefined) {
+            const map = editableTextMap(document.body);
+            const range = textRange(document, map, hoveredLink.declarationFrom,
+              hoveredLink.declarationFrom + 1);
+            if (range) {
+              const selection = document.getSelection();
+              selection?.removeAllRanges(); selection?.addRange(range);
+              document.body.focus();
+            }
+          } else if (hoveredLink.path) props.onJump?.(hoveredLink.path);
           else if (hoveredLink.typeSignature) props.onTypeJump?.(hoveredLink.typeSignature);
           else if (hoveredLink.signature) props.onFunctionJump?.(hoveredLink.signature, hoveredLink.functionName, hoveredLink.functionKind);
         });
