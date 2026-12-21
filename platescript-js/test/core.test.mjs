@@ -56,6 +56,15 @@ test("editor recovers later statements after a local syntax error", () => {
   assert.ok(parsed.reasons.length);
 });
 
+test("editor resumes after a damaged control body at its closing brace", () => {
+  const source = "if (true) { input.; } input.day";
+  const parsed = parseEditorExpression(source);
+  assert.equal(parsed.state, "invalid");
+  assert.equal(parsed.expression.kind, "block");
+  assert.deepEqual(parsed.expression.expressions.map(expression => source.slice(expression.range.from, expression.range.to)),
+    ["input.day"]);
+});
+
 test("parser syntax positions distinguish code from identical text inside strings", () => {
   const source = 'foreach (const line of input.lines) { line.product + "line.product + foreach"; }';
   const parsed = parseExpression(source);

@@ -61,7 +61,11 @@ function recoverStatements(source: string, offset: number, cursor: number): Expr
     bodyOffset += opening + 1;
   }
   const parts: { source: string; from: number }[] = [];
-  let start = 0, depth = 0, quote = "", escaped = false;
+  let start = 0, depth = 0, quote = "", escaped = false, controlBody = false;
+  const flush = (end: number) => {
+    parts.push({ source: body.slice(start, end), from: bodyOffset + start });
+    start = end;
+  };
   for (let i = 0; i < body.length; i++) {
     const char = body[i];
     if (quote) {
@@ -69,10 +73,23 @@ function recoverStatements(source: string, offset: number, cursor: number): Expr
       else if (char === "\\") escaped = true;
       else if (char === quote) quote = "";
     } else if (char === '"' || char === "'") quote = char;
-    else if ("([{".includes(char)) depth++;
-    else if (")]}".includes(char)) depth--;
+    else if ("([{".includes(char)) {
+      if (char === "{" && depth === 0)
+        controlBody = /^(?:if|foreach|while|repeat|switch)\s*\(/.test(body.slice(start, i).trim());
+      depth++;
+    }
+    else if (")]}".includes(char)) {
+      depth--;
+      if (char === "}" && depth === 0 && controlBody) {
+        const rest = body.slice(i + 1).trimStart();
+        // A control body can end a statement without a semicolon. Keep an
+        // adjacent else attached to its if and avoid splitting postfix access.
+        if (rest && !/^(?:else\b|[.([?])/.test(rest)) flush(i + 1);
+        controlBody = false;
+      }
+    }
     else if (char === ";" && depth === 0) {
-      parts.push({ source: body.slice(start, i), from: bodyOffset + start }); start = i + 1;
+      flush(i); start = i + 1;
     }
   }
   parts.push({ source: body.slice(start), from: bodyOffset + start });
