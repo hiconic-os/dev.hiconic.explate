@@ -1,6 +1,8 @@
 import { parseExpression, type Expression, type PlateReason, type SyntaxSpan } from "./index.js";
 
-export type EditorExpression = { expression?: Expression; reasons: PlateReason[]; cursor: number; synthetic: boolean };
+/** An incomplete editor tree is useful for navigation, but must never be evaluated as finished code. */
+export type EditorExpression = { expression?: Expression; reasons: PlateReason[]; cursor: number; synthetic: boolean;
+  state: "complete" | "incomplete" | "invalid" };
 
 /** Parse a template instruction header with the same expression grammar used by the language. */
 export function parseEditorInstruction(source: string, offset = 0): { expression?: Expression; nameRange?: {from: number; to: number} } {
@@ -10,9 +12,11 @@ export function parseEditorInstruction(source: string, offset = 0): { expression
   if (!name) return {};
   const nameRange = { from: offset + start, to: offset + start + name.length };
   const code = source.trimEnd();
-  const candidate = /^(?:foreach|if|while|repeat|switch)$/.test(name) && code.endsWith(")")
-    ? `${code} {}` : code.trim() === name ? `${code}()` : code;
-  return { expression: parseExpression(candidate, offset).value, nameRange };
+  const control = /^(?:foreach|if|while|repeat|switch)$/.test(name);
+  const candidate = control && code.includes("(")
+    ? `${code}${code.endsWith(")") ? "" : ")"} {}` : code.trim() === name ? `${code}()` : code;
+  const complete = parseExpression(candidate, offset);
+  return { expression: complete.value ?? parseEditorExpression(candidate, offset).expression, nameRange };
 }
 
 /** Parse the text up to the caret. Missing closing delimiters are supplied only in this throwaway parse. */
@@ -33,12 +37,55 @@ export function parseEditorExpression(source: string, offset = 0): EditorExpress
     else if (char === "{") stack.push("}");
     else if (char === stack.at(-1)) stack.pop();
   }
-  if (quote) return { reasons: [], cursor, synthetic: false };
-  const needsOperand = /(?:[.!,=+*/%?:<>-]|\bof|\bin)$/.test(source.trimEnd());
+  // The missing quote is supplied only to the editor tree. The original source
+  // remains incomplete, so the evaluator cannot accidentally consume this tree.
+  const needsOperand = !quote && /(?:[.!,=+*/%?:<>-]|\bof|\bin)$/.test(source.trimEnd());
   const prefix = needsOperand ? "__plate_cursor__" : "";
-  const candidate = source + prefix + stack.reverse().join("");
+  const candidate = source + (quote ? quote : "") + prefix + stack.reverse().join("");
   const parsed = parseExpression(candidate, offset);
-  return { expression: parsed.value, reasons: parsed.reasons, cursor, synthetic: Boolean(prefix || stack.length) };
+  const synthetic = Boolean(quote || prefix || candidate.length !== source.length);
+  if (!parsed.reasons.length) return { expression: parsed.value, reasons: [], cursor, synthetic,
+    state: synthetic ? "incomplete" : "complete" };
+  const recovered = recoverStatements(candidate, offset, cursor);
+  return { expression: recovered, reasons: parsed.reasons, cursor, synthetic: true,
+    state: recovered ? "invalid" : synthetic ? "incomplete" : "invalid" };
+}
+
+/** Preserve valid statements on both sides of a damaged statement in an editor block. */
+function recoverStatements(source: string, offset: number, cursor: number): Expression | undefined {
+  let body = source, bodyOffset = offset;
+  const trimmed = source.trim();
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    const opening = source.indexOf("{");
+    body = source.slice(opening + 1, source.lastIndexOf("}"));
+    bodyOffset += opening + 1;
+  }
+  const parts: { source: string; from: number }[] = [];
+  let start = 0, depth = 0, quote = "", escaped = false;
+  for (let i = 0; i < body.length; i++) {
+    const char = body[i];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === quote) quote = "";
+    } else if (char === '"' || char === "'") quote = char;
+    else if ("([{".includes(char)) depth++;
+    else if (")]}".includes(char)) depth--;
+    else if (char === ";" && depth === 0) {
+      parts.push({ source: body.slice(start, i), from: bodyOffset + start }); start = i + 1;
+    }
+  }
+  parts.push({ source: body.slice(start), from: bodyOffset + start });
+  if (parts.length < 2) return undefined;
+  const expressions: Expression[] = [];
+  for (const part of parts) {
+    const code = part.source.trim();
+    if (!code) continue;
+    const parsed = parseExpression(code, part.from + part.source.indexOf(code));
+    if (!parsed.reasons.length && parsed.value) expressions.push(parsed.value);
+  }
+  return expressions.length ? { kind: "block", expressions,
+    range: { from: offset, to: cursor } } : undefined;
 }
 
 export function expressionChildren(node: Expression): Expression[] {

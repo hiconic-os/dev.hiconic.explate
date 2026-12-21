@@ -1,4 +1,4 @@
-import { parseEditorInstruction, parseExpression, syntaxIndex, type SyntaxRole } from "@dev.hiconic/platescript";
+import { parseEditorExpression, parseEditorInstruction, parseExpression, syntaxIndex, type SyntaxRole } from "@dev.hiconic/platescript";
 import { templateRanges } from "./templateSyntax";
 
 export type CodeToken = { text: string; kind: "plain" | "marker" | "comment" | "tag" | "string" | "number" | "keyword" | "path" | "call" | "operator" | "type" | "enum" | "argument" };
@@ -29,8 +29,9 @@ export function highlightCode(source: string): CodeToken[] {
   };
   for (const range of templateRanges(source)) {
     const header = range.opening === "%(" ? parseEditorInstruction(source.slice(range.from, range.to), range.from) : undefined;
+    const code = source.slice(range.from, range.to);
     const expression = header?.expression ?? (range.opening === "%(" ? undefined
-      : parseExpression(source.slice(range.from, range.to), range.from).value);
+      : parseExpression(code, range.from).value ?? parseEditorExpression(code, range.from).expression);
     if (!expression) continue;
     kinds.fill("plain", range.from, range.to);
     for (const span of syntaxIndex(expression))

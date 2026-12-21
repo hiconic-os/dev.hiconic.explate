@@ -34,6 +34,26 @@ test("editor parsing preserves receiver structure while the caret expression is 
   assert.equal(selected.kind, "property");
   assert.equal(selected.name, "for");
   assert.equal(selected.receiver.kind, "binary");
+  assert.equal(parsed.state, "complete"); // A partial member name is valid syntax until more characters arrive.
+});
+
+test("editor parsing keeps incomplete strings distinct from executable expressions", () => {
+  const parsed = parseEditorExpression('input.name + "unfinished');
+  assert.equal(parsed.state, "incomplete");
+  assert.equal(parsed.expression.kind, "binary");
+  assert.equal(parseExpression('input.name + "unfinished').value, undefined);
+});
+
+test("editor recovers later statements after a local syntax error", () => {
+  const source = '{ input.name; input.; input.day }';
+  const parsed = parseEditorExpression(source);
+  assert.equal(parsed.state, "invalid");
+  assert.equal(parsed.expression.kind, "block");
+  assert.deepEqual(parsed.expression.expressions.map(expression => source.slice(expression.range.from, expression.range.to)),
+    ["input.name", "input.day"]);
+  assert.ok(syntaxIndex(parsed.expression).some(span => span.role === "property"
+    && source.slice(span.range.from, span.range.to) === "day"));
+  assert.ok(parsed.reasons.length);
 });
 
 test("parser syntax positions distinguish code from identical text inside strings", () => {
@@ -56,6 +76,17 @@ test("template instruction headers expose their modeled name and expression posi
   assert.deepEqual(parsed.nameRange, { from: 12, to: 19 });
   const spans = syntaxIndex(parsed.expression).filter(span => span.range.to <= source.length + 12);
   assert.ok(spans.some(span => span.role === "declaration" && source.slice(span.range.from - 12, span.range.to - 12) === "line"));
+});
+
+test("unfinished template control headers retain their binding and source positions", () => {
+  const source = "foreach (const line of input.lines";
+  const parsed = parseEditorInstruction(source);
+  assert.equal(parsed.expression?.kind, "forEach");
+  const spans = syntaxIndex(parsed.expression).filter(span => span.range.to <= source.length);
+  assert.ok(spans.some(span => span.role === "declaration"
+    && source.slice(span.range.from, span.range.to) === "line"));
+  assert.ok(spans.some(span => span.role === "property"
+    && source.slice(span.range.from, span.range.to) === "lines"));
 });
 
 test("native evaluation escapes HTML and preserves plain text", () => {
