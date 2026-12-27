@@ -16,6 +16,15 @@ const model = new HiconicTypeCatalog({ findType(signature) {
   return undefined;
 } });
 
+test("binding parser handles typed declarations and long malformed input", () => {
+  const parsed = parseExpression("const amount: integer = 3");
+  assert.deepEqual(parsed.reasons, []);
+  assert.equal(parsed.value.kind, "bind");
+  assert.equal(parsed.value.typeName, "integer");
+  assert.ok(syntaxIndex(parsed.value).some(span => span.role === "type"));
+  assert.ok(parseExpression("let A:" + "\t".repeat(10_000) + "!").reasons.length > 0);
+});
+
 test("modulo has the same operator precedence and named form as Java", () => {
   for (const source of ["2 + 11 % 6", "2 + modulo(11, 6)"]) {
     const parsed = parseExpression(source);

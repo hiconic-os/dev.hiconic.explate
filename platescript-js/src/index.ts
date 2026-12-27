@@ -249,6 +249,36 @@ export function parseExpression(source: string, offset = 0): PlateResult<Express
   return tokens.reasons.length ? { reasons: tokens.reasons } : new ExpressionParser(tokens.value!).parse();
 }
 
+function parseBinding(source: string): { keyword: "let" | "const"; name: string; nameFrom: number;
+  typeName?: string; typeFrom?: number; assignmentFrom: number; value: string; valueFrom: number } | undefined {
+  const keyword = source.startsWith("let") ? "let" : source.startsWith("const") ? "const" : undefined;
+  if (!keyword || !/\s/.test(source[keyword.length] ?? "")) return undefined;
+  let at = keyword.length;
+  while (at < source.length && /\s/.test(source[at])) at++;
+  const nameFrom = at;
+  if (!/[A-Za-z_]/.test(source[at] ?? "")) return undefined;
+  at++;
+  while (at < source.length && /[A-Za-z0-9_]/.test(source[at])) at++;
+  const name = source.slice(nameFrom, at);
+  while (at < source.length && /\s/.test(source[at])) at++;
+  let typeName: string | undefined;
+  let typeFrom: number | undefined;
+  if (source[at] === ":") {
+    at++;
+    while (at < source.length && /\s/.test(source[at])) at++;
+    typeFrom = at;
+    while (at < source.length && /[A-Za-z0-9_.,<>\s]/.test(source[at])) at++;
+    const rawType = source.slice(typeFrom, at);
+    typeName = rawType.trim();
+    if (!typeName) return undefined;
+  }
+  if (source[at] !== "=") return undefined;
+  const assignmentFrom = at++;
+  while (at < source.length && /\s/.test(source[at])) at++;
+  if (at === source.length) return undefined;
+  return { keyword, name, nameFrom, typeName, typeFrom, assignmentFrom, value: source.slice(at), valueFrom: at };
+}
+
 function parseDeclarationOrBlock(source: string, offset: number): PlateResult<Expression> | undefined {
   const trimmed = source.trim();
   const from = offset + source.indexOf(trimmed);
@@ -298,18 +328,17 @@ function parseDeclarationOrBlock(source: string, offset: number): PlateResult<Ex
   if (trimmed === "break()" || trimmed === "continue()")
     return ok({ kind: trimmed.slice(0, -2) as "break" | "continue", range,
       syntax: [syntax("keyword", { from, to: from + trimmed.length - 2 })] });
-  const binding = /^(let|const)\s+([A-Za-z_]\w*)(?:\s*:\s*([\w.<>,\s]+?))?\s*=\s*([\s\S]+)$/.exec(trimmed);
+  const binding = parseBinding(trimmed);
   if (binding) {
-    const valueFrom = trimmed.indexOf(binding[4], binding[0].indexOf("="));
-    const value = parseExpression(binding[4], from + valueFrom);
-    const nameFrom = from + trimmed.indexOf(binding[2], binding[1].length);
-    const assignmentFrom = from + trimmed.lastIndexOf("=", valueFrom);
-    const typeFrom = binding[3] ? from + trimmed.indexOf(binding[3], nameFrom - from + binding[2].length) : undefined;
-    return value.reasons.length ? value : ok({ kind: "bind", name: binding[2], typeName: binding[3]?.trim(),
-      mutable: binding[1] === "let", value: value.value!, range,
-      syntax: [syntax("keyword", { from, to: from + binding[1].length }),
-        syntax("declaration", { from: nameFrom, to: nameFrom + binding[2].length }),
-        ...(typeFrom === undefined ? [] : [syntax("type", { from: typeFrom, to: typeFrom + binding[3].length })]),
+    const value = parseExpression(binding.value, from + binding.valueFrom);
+    const nameFrom = from + binding.nameFrom;
+    const assignmentFrom = from + binding.assignmentFrom;
+    const typeFrom = binding.typeFrom === undefined ? undefined : from + binding.typeFrom;
+    return value.reasons.length ? value : ok({ kind: "bind", name: binding.name, typeName: binding.typeName,
+      mutable: binding.keyword === "let", value: value.value!, range,
+      syntax: [syntax("keyword", { from, to: from + binding.keyword.length }),
+        syntax("declaration", { from: nameFrom, to: nameFrom + binding.name.length }),
+        ...(typeFrom === undefined ? [] : [syntax("type", { from: typeFrom, to: typeFrom + binding.typeName!.length })]),
         syntax("operator", { from: assignmentFrom, to: assignmentFrom + 1 })] });
   }
   for (const keyword of ["if", "foreach", "while", "repeat", "switch"] as const) {
