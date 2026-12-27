@@ -24,6 +24,10 @@ public interface Order extends GenericEntity {
     java.util.List<OrderLine> getLines();
     void setLines(java.util.List<OrderLine> lines);
 
+    @Description("Unit prices indexed by product name; use a two-variable foreach to visit keys and values.")
+    java.util.Map<String, java.math.BigDecimal> getPrices();
+    void setPrices(java.util.Map<String, java.math.BigDecimal> prices);
+
     java.math.BigDecimal getTotal();
     void setTotal(java.math.BigDecimal total);
 

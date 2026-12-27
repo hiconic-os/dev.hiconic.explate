@@ -16,7 +16,7 @@ import { EditorParserClient, type ParsedRange } from "./editorParserClient";
 import { hoverLines } from "./editorHover";
 import { syntaxIndex } from "@dev.hiconic/platescript";
 
-function templateDecorations(view: EditorView, dialect: "classic" | "modern"): DecorationSet {
+function templateDecorations(view: EditorView, dialect: "modern"): DecorationSet {
   const source = view.state.doc.toString();
   const marks: Range<Decoration>[] = [];
   for (const range of templateRanges(source)) {
@@ -32,7 +32,7 @@ function templateDecorations(view: EditorView, dialect: "classic" | "modern"): D
   return Decoration.set(marks, true);
 }
 
-function templateHighlight(dialect: () => "classic" | "modern") {
+function templateHighlight(dialect: () => "modern") {
   return ViewPlugin.fromClass(class {
     decorations;
     constructor(view: EditorView) { this.decorations = templateDecorations(view, dialect()); }
@@ -43,7 +43,7 @@ function templateHighlight(dialect: () => "classic" | "modern") {
   }, { decorations: plugin => plugin.decorations });
 }
 
-function linkDecorations(view: EditorView, functions: ExplateFunction[], types: ExplateType[], external: Record<string, string> = {}, dialect: "classic" | "modern" = "classic", rootType?: string, parsed?: ParsedRange[], resolvedLinks?: TemplateLink[]): DecorationSet {
+function linkDecorations(view: EditorView, functions: ExplateFunction[], types: ExplateType[], external: Record<string, string> = {}, dialect: "modern" = "modern", rootType?: string, parsed?: ParsedRange[], resolvedLinks?: TemplateLink[]): DecorationSet {
   const source = view.state.doc.toString();
   const decorations: Range<Decoration>[] = [];
   if (dialect === "modern" && parsed) for (const range of parsed)
@@ -74,7 +74,7 @@ function insertSpaces(view: EditorView): boolean {
   return true;
 }
 
-function linkHighlight(functions: () => ExplateFunction[], types: () => ExplateType[], bindings: () => Record<string, string>, dialect: () => "classic" | "modern", rootType: () => string | undefined,
+function linkHighlight(functions: () => ExplateFunction[], types: () => ExplateType[], bindings: () => Record<string, string>, dialect: () => "modern", rootType: () => string | undefined,
     onParsed: (source: string, links: TemplateLink[]) => void) {
   return ViewPlugin.fromClass(class {
     decorations: DecorationSet;
@@ -150,7 +150,7 @@ const editorTheme = EditorView.theme({
 
 const list = <T,>(value: Iterable<T> | null | undefined): T[] => value ? Array.from(value) : [];
 
-function locateError(doc: string, message: string, dialect: "classic" | "modern"): Diagnostic[] {
+function locateError(doc: string, message: string, dialect: "modern"): Diagnostic[] {
   if (!message) return [];
   const lineColumn = message.match(/\bline\s+(\d+)(?:[, ]+column\s+(\d+))?/i);
   if (lineColumn) {
@@ -162,7 +162,7 @@ function locateError(doc: string, message: string, dialect: "classic" | "modern"
       return [{ from, to: Math.min(doc.length, from + 1), severity: "error", message }];
     }
   }
-  const pattern = dialect === "classic" ? message.match(/(?:Malformed pattern|Invalid pattern)\s+["']([^"']+)["']/i)?.[1] : undefined;
+  const pattern = dialect === "modern" ? message.match(/(?:Malformed pattern|Invalid pattern)\s+["']([^"']+)["']/i)?.[1] : undefined;
   if (pattern) {
     const from = doc.indexOf(pattern);
     if (from >= 0) return [{ from, to: from + pattern.length, severity: "error", message }];
@@ -171,7 +171,6 @@ function locateError(doc: string, message: string, dialect: "classic" | "modern"
 }
 
 export function SourceEditor(props: { value: string; onChange: (value: string) => void; theme: "dark" | "light"; error: string;
-  dialect?: "classic" | "modern";
   diagnostics: ExplateDiagnostic[]; rootType?: string; modelTypes?: ExplateType[]; functions?: ExplateFunction[];
   bindings?: Record<string, string>;
   resolveType?: (signature: string) => Promise<ExplateType>; onJump?: (path: string) => void;
@@ -191,16 +190,14 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
 
   async function completions(context: CompletionContext) {
     let parsed;
-    if ((props.dialect ?? "classic") === "modern") {
-      const active = templateRanges(context.state.doc.toString().slice(0, context.pos)).at(-1);
-      if (active && active.to === context.pos && active.opening !== "%(") {
-        completionParser.cancel();
-        parsed = await completionParser.completion(context.state.doc.sliceString(active.from, context.pos), active.from);
-        if (context.aborted) return null;
-      }
+    const active = templateRanges(context.state.doc.toString().slice(0, context.pos)).at(-1);
+    if (active && active.to === context.pos && active.opening !== "%(") {
+      completionParser.cancel();
+      parsed = await completionParser.completion(context.state.doc.sliceString(active.from, context.pos), active.from);
+      if (context.aborted) return null;
     }
     const result = await completionAt(context.state.doc.toString(), context.pos, props.rootType,
-      list(props.modelTypes), list(props.functions), props.resolveType, props.bindings, props.dialect ?? "classic", parsed);
+      list(props.modelTypes), list(props.functions), props.resolveType, props.bindings, "modern", parsed);
     return result ?? null;
   }
 
@@ -210,8 +207,8 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
     view = new EditorView({
       doc: props.value,
       parent: host,
-      extensions: [basicSetup, html(), syntaxHighlighting(colors), templateHighlight(() => props.dialect ?? "classic"),
-        linkHighlight(() => list(props.functions), () => list(props.modelTypes), () => props.bindings ?? {}, () => props.dialect ?? "classic", () => props.rootType,
+      extensions: [basicSetup, html(), syntaxHighlighting(colors), templateHighlight(() => "modern"),
+        linkHighlight(() => list(props.functions), () => list(props.modelTypes), () => props.bindings ?? {}, () => "modern", () => props.rootType,
           (source, links) => { hoverLinks = { source, links }; }), editorTheme,
         hoverTooltip((view, position) => {
           const source = view.state.doc.toString();
@@ -285,7 +282,7 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
   });
 
   createEffect(() => {
-    props.functions; props.modelTypes; props.bindings; props.dialect; props.rootType;
+    props.functions; props.modelTypes; props.bindings; props.rootType;
     view?.dispatch({ effects: refreshLinks.of() });
   });
 
@@ -297,7 +294,7 @@ export function SourceEditor(props: { value: string; onChange: (value: string) =
       to: Math.min(source.length, Math.max(item.from + 1, item.to)),
       severity: "error" as const, message: item.message
     }));
-    if (view) view.dispatch(setDiagnostics(view.state, server.length ? server : locateError(source, message, props.dialect ?? "classic")));
+    if (view) view.dispatch(setDiagnostics(view.state, server.length ? server : locateError(source, message, "modern")));
   });
 
   onCleanup(() => { completionParser.dispose(); window.removeEventListener("keydown", modifierDown); window.removeEventListener("keyup", modifierUp); view?.destroy(); });

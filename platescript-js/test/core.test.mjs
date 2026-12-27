@@ -16,6 +16,28 @@ const model = new HiconicTypeCatalog({ findType(signature) {
   return undefined;
 } });
 
+test("modulo has the same operator precedence and named form as Java", () => {
+  for (const source of ["2 + 11 % 6", "2 + modulo(11, 6)"]) {
+    const parsed = parseExpression(source);
+    assert.deepEqual(parsed.reasons, []);
+    assert.equal(evaluateExpression(parsed.value, { input: null }).value, 7);
+  }
+  assert.match(evaluateExpression(parseExpression("11 % 0").value, { input: null }).reasons[0].text, /Division by zero/);
+});
+
+test("the standalone Java kernel fixture has the same PlateScript result in TypeScript", async () => {
+  for (const [source, expected] of [
+    ["let n = 0; repeat(3) { n = n + 1; }; n", 3],
+    ["let n = 0; switch (2) { case 1: n = 1; case 2: n = 2; default: n = 3; }; n", 2],
+    ["let n = 0; switch (2) { case 1: n = 1; }; n", 0]
+  ]) {
+    const expression = parseExpression(`{${source}}`);
+    assert.equal(expression.reasons.length, 0);
+    assert.equal(evaluateExpression(expression.value, { input: null }).value, expected);
+    assert.equal((await evaluateTemplateAsync('${{' + source + '}}', { input: null })).value, String(expected));
+  }
+});
+
 test("the parser resumes across tiny source slices without losing positions", () => {
   const source = '<p>${input.name + "!"}</p>';
   const task = new PlateParseTask(source);
@@ -85,6 +107,27 @@ test("template instruction headers expose their modeled name and expression posi
   assert.deepEqual(parsed.nameRange, { from: 12, to: 19 });
   const spans = syntaxIndex(parsed.expression).filter(span => span.range.to <= source.length + 12);
   assert.ok(spans.some(span => span.role === "declaration" && source.slice(span.range.from - 12, span.range.to - 12) === "line"));
+});
+
+test("map foreach binds key and value in language and template syntax", async () => {
+  const prices = new Map([["book", 12], ["pen", 3]]);
+  const body = 'foreach (const key, const value of input.prices) { emit(key + ":" + value + ";"); }';
+  const parsed = parseExpression(body);
+  assert.deepEqual(parsed.reasons, []);
+  assert.equal(parsed.value.kind, "forEach");
+  assert.equal(parsed.value.valueName, "value");
+  assert.deepEqual(syntaxIndex(parsed.value).filter(span => span.role === "declaration")
+    .map(span => body.slice(span.range.from, span.range.to)), ["key", "value"]);
+  const context = { input: { prices } };
+  assert.equal(evaluateTemplate(`%{ ${body} }`, context).value, "book:12;pen:3;");
+  assert.equal((await evaluateTemplateAsync(`%{ ${body} }`, context)).value, "book:12;pen:3;");
+  const instruction = '%(foreach (const key, const value of input.prices))${key}:${value};%(end)';
+  assert.equal(evaluateTemplate(instruction, context).value, "book:12;pen:3;");
+  assert.equal((await evaluateTemplateAsync(instruction, context)).value, "book:12;pen:3;");
+  assert.match(evaluateTemplate('%(foreach (const item of input.prices))${item}%(end)', context).reasons[0].text,
+    /key and value bindings/);
+  assert.match(evaluateTemplate('%(foreach (const key, const value of input.values))${key}%(end)',
+    { input: { values: [1, 2] } }).reasons[0].text, /requires a map/);
 });
 
 test("unfinished template control headers retain their binding and source positions", () => {
@@ -327,6 +370,79 @@ test("structural instructions repeat template content and preserve nested scopes
   assert.equal(evaluateTemplate("%(repeat(3, index))${index}%(end)", { input: null }).value, "012");
   assert.equal(evaluateTemplate("%(let i = 0)%(while(i < 3))${i}%{ i = i + 1; }%(end)", { input: null }).value, "012");
   assert.match(evaluateTemplate("%(foreach (const x of input.items))x", { input: { items: [] } }).reasons[0].text, /Missing/);
+});
+
+test("structural foreach promotion keeps the same collection binding in evaluator and editor", () => {
+  const header = "foreach (const item of input.items, promote: Row{scaffold: true})";
+  assert.deepEqual(parseForeachInstruction(header), { name: "item", collection: "input.items" });
+  assert.equal(parseEditorInstruction(header).expression?.kind, "forEach");
+  assert.equal(evaluateTemplate(`%(${header})${"${item.name}"}%(end)`,
+    { input: { items: [{ name: "Ada" }, { name: "Lin" }] } }).value, "AdaLin");
+  assert.equal(parseForeachInstruction("foreach (const item of input.items, promote: Row{scaffold: maybe})"), undefined);
+});
+
+test("language repeat index is constant and agrees in direct and asynchronous evaluation", async () => {
+  const source = '${let sum = 0; repeat (3, index) { sum = sum + index; }; sum}';
+  assert.equal(evaluateTemplate(source, { input: null }).value, "3");
+  assert.equal((await evaluateTemplateAsync(source, { input: null })).value, "3");
+  assert.equal(evaluateTemplate('${repeat (2, index: n) { emit(n); }}', { input: null }).value, "01");
+});
+
+test("language switch when clauses agree in direct and asynchronous evaluation", async () => {
+  const source = '%{ switch (2) { when false: emit("wrong"); when input.active: emit("when"); '
+    + 'case 2: emit("case"); default: emit("default"); } }';
+  assert.equal(evaluateTemplate(source, { input: { active: true } }).value, "when");
+  assert.equal((await evaluateTemplateAsync(source, { input: { active: true } })).value, "when");
+  assert.equal(evaluateTemplate(source, { input: { active: false } }).value, "case");
+  const invalid = '%{ switch (2) { when 1: emit("wrong"); default: emit("other"); } }';
+  assert.match(evaluateTemplate(invalid, { input: null }).reasons[0].text, /boolean/);
+  assert.match((await evaluateTemplateAsync(invalid, { input: null })).reasons[0].text, /boolean/);
+});
+
+test("switch clauses keep exact source positions when expressions repeat", () => {
+  const source = 'switch (2) { case 1: emit("x"); case 2: emit("x"); when true: emit("x"); default: emit("x"); }';
+  const parsed = parseExpression(source);
+  assert.equal(parsed.reasons.length, 0);
+  const choices = parsed.value.choices;
+  assert.equal(choices[1].value.range.from, source.indexOf("2: emit"));
+  assert.equal(choices[2].body.range.from, source.indexOf('emit("x")', source.indexOf("when true")));
+  assert.equal(syntaxIndex(parsed.value).filter(span => span.role === "keyword" &&
+    ["case", "when", "default"].includes(source.slice(span.range.from, span.range.to))).length, 4);
+});
+
+test("template switch handles case, when, default, and nested instructions in both engines", async () => {
+  const source = '%(switch(input.value))%(case(1))%(if(true))one%(end)'
+    + '%(when(input.active))when%(default)default%(end)';
+  for (const [input, expected] of [
+    [{ value: 1, active: false }, "one"], [{ value: 2, active: true }, "when"],
+    [{ value: 2, active: false }, "default"]
+  ]) {
+    assert.equal(evaluateTemplate(source, { input }).value, expected);
+    assert.equal((await evaluateTemplateAsync(source, { input })).value, expected);
+  }
+  assert.match(evaluateTemplate('%(switch(2))%(when(1))wrong%(end)', { input: null }).reasons[0].text,
+    /boolean/);
+});
+
+test("template break and continue reach the nearest loop in both engines", async () => {
+  const context = { input: { values: ["a", "b", "c"] } };
+  const templates = [
+    ['%(foreach (const value of input.values))${value}%(if(value == "b"))%(break())%(end)X%(end)', "aXb"],
+    ['%(foreach (const value of input.values))%(if(value == "b"))%(continue())%(end)${value}%(end)', "ac"],
+    ['%(repeat(2, outer))%(repeat(3, inner))%(break())%(end)${outer}%(end)', "01"]
+  ];
+  for (const [source, expected] of templates) {
+    assert.equal(evaluateTemplate(source, context).value, expected);
+    assert.equal((await evaluateTemplateAsync(source, context)).value, expected);
+  }
+  for (const source of ["%(break())", "%(continue())", "%(if(true))%(continue())%(end)"]) {
+    assert.match(evaluateTemplate(source, context).reasons[0].text, /requires a loop/);
+    assert.match((await evaluateTemplateAsync(source, context)).reasons[0].text, /requires a loop/);
+  }
+  const invalidCollection = '%(foreach (const value of input.values))${value}%(end)';
+  assert.match(evaluateTemplate(invalidCollection, { input: { values: "abc" } }).reasons[0].text, /iterable/);
+  assert.match((await evaluateTemplateAsync(invalidCollection, { input: { values: "abc" } })).reasons[0].text,
+    /iterable/);
 });
 
 test("resource effects suspend within expressions and resume without repeating earlier effects", async () => {

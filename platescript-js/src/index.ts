@@ -45,10 +45,10 @@ export type Expression = (
   | { kind: "bind"; name: string; typeName?: string; mutable: boolean; value: Expression; range: SourceRange }
   | { kind: "assign"; target: Expression; value: Expression; range: SourceRange }
   | { kind: "ifStatement"; test: Expression; yes: Expression; no?: Expression; range: SourceRange }
-  | { kind: "forEach"; name: string; mutable: boolean; source: Expression; body: Expression; range: SourceRange }
+  | { kind: "forEach"; name: string; valueName?: string; mutable: boolean; source: Expression; body: Expression; range: SourceRange }
   | { kind: "while"; test: Expression; body: Expression; range: SourceRange }
-  | { kind: "repeat"; count: Expression; body: Expression; range: SourceRange }
-  | { kind: "switch"; selector: Expression; choices: { value?: Expression; body: Expression }[]; range: SourceRange }
+  | { kind: "repeat"; count: Expression; indexName?: string; body: Expression; range: SourceRange }
+  | { kind: "switch"; selector: Expression; choices: { value?: Expression; when?: Expression; body: Expression }[]; range: SourceRange }
   | { kind: "break" | "continue"; range: SourceRange }
   | { kind: "array"; elements: Expression[]; range: SourceRange }
   | { kind: "typedCollection"; collection: "list" | "set"; elementType: string; elements: Expression[]; range: SourceRange }
@@ -328,7 +328,17 @@ function parseDeclarationOrBlock(source: string, offset: number): PlateResult<Ex
     const body = keyword === "switch" ? undefined : parseBlock(tail.slice(1, bodyEnd), from + tailStart + 1,
       { from: from + tailStart, to: from + tailStart + bodyEnd + 1 }, true);
     if (body?.reasons.length) return body;
-    const condition = parseExpression(head, from + open + 1 + trimmed.slice(open + 1, close).indexOf(head));
+    const repeatParts = keyword === "repeat" ? splitTopLevel(head, ",") : [head];
+    if (keyword === "repeat" && repeatParts.length > 2)
+      return fail("ParseError", "repeat accepts a count and an optional index name", range);
+    const countCode = repeatParts[0].trim();
+    const indexCode = repeatParts[1]?.trim();
+    const indexName = indexCode?.replace(/^index\s*:\s*/, "");
+    if (keyword === "repeat" && indexCode && !/^[A-Za-z_]\w*$/.test(indexName ?? ""))
+      return fail("ParseError", "repeat index must be a variable name", range);
+    const headFrom = from + open + 1 + trimmed.slice(open + 1, close).indexOf(head);
+    const condition = parseExpression(keyword === "repeat" ? countCode : head,
+      headFrom + (keyword === "repeat" ? head.indexOf(countCode) : 0));
     if (condition.reasons.length && keyword !== "foreach") return condition;
     const rest = tail.slice(bodyEnd + 1).trim();
     if (keyword === "if") {
@@ -346,46 +356,69 @@ function parseDeclarationOrBlock(source: string, offset: number): PlateResult<Ex
     }
     if (rest) return fail("ParseError", `Unexpected text after ${keyword} body`, range);
     if (keyword === "foreach") {
-      const iteration = /^(?:(let|const)\s+)?([A-Za-z_]\w*)\s+of\s+([\s\S]+)$/.exec(head);
-      if (!iteration) return fail("ParseError", "Expected foreach (name of collection)", range);
-      const sourceCode = iteration[3].trim();
+      const pair = /^(let|const)\s+([A-Za-z_]\w*)\s*,\s*\1\s+([A-Za-z_]\w*)\s+of\s+([\s\S]+)$/.exec(head);
+      const single = pair ? null : /^(?:(let|const)\s+)?([A-Za-z_]\w*)\s+of\s+([\s\S]+)$/.exec(head);
+      if (!pair && !single) return fail("ParseError", "Expected foreach (const item of collection) or foreach (const key, const value of map)", range);
+      const sourceCode = (pair?.[4] ?? single![3]).trim();
       const source = parseExpression(sourceCode, from + trimmed.indexOf(sourceCode, open));
       if (source.reasons.length) return source;
       const headFrom = from + open + 1 + trimmed.slice(open + 1, close).indexOf(head);
-      const nameFrom = headFrom + head.indexOf(iteration[2], iteration[1]?.length ?? 0);
-      const ofFrom = headFrom + head.indexOf("of", nameFrom - headFrom + iteration[2].length);
-      return ok({ kind: "forEach", name: iteration[2], mutable: iteration[1] === "let", source: source.value!, body: body!.value!, range,
+      const qualifier = pair?.[1] ?? single?.[1];
+      const name = pair?.[2] ?? single![2];
+      const nameFrom = headFrom + head.indexOf(name, qualifier?.length ?? 0);
+      const valueName = pair?.[3];
+      if (valueName === name) return fail("ParseError", "Map foreach needs two distinct variable names", range);
+      const commaAt = valueName ? head.indexOf(",", nameFrom - headFrom + name.length) : -1;
+      const valueQualifierAt = valueName ? head.indexOf(qualifier!, commaAt + 1) : -1;
+      const valueFrom = valueName ? headFrom + head.indexOf(valueName, valueQualifierAt + qualifier!.length) : -1;
+      const ofFrom = headFrom + head.lastIndexOf("of", head.indexOf(sourceCode));
+      return ok({ kind: "forEach", name, valueName, mutable: qualifier === "let", source: source.value!, body: body!.value!, range,
         syntax: [syntax("keyword", { from, to: from + keyword.length }),
-          ...(iteration[1] ? [syntax("keyword", { from: headFrom, to: headFrom + iteration[1].length })] : []),
-          syntax("declaration", { from: nameFrom, to: nameFrom + iteration[2].length }),
+          ...(qualifier ? [syntax("keyword", { from: headFrom, to: headFrom + qualifier.length })] : []),
+          syntax("declaration", { from: nameFrom, to: nameFrom + name.length }),
+          ...(valueName ? [syntax("keyword", { from: headFrom + valueQualifierAt, to: headFrom + valueQualifierAt + qualifier!.length }),
+            syntax("declaration", { from: valueFrom, to: valueFrom + valueName.length })] : []),
           syntax("keyword", { from: ofFrom, to: ofFrom + 2 })] });
     }
     if (keyword === "while") return ok({ kind: "while", test: condition.value!, body: body!.value!, range,
       syntax: [syntax("keyword", { from, to: from + keyword.length })] });
-    if (keyword === "repeat") return ok({ kind: "repeat", count: condition.value!, body: body!.value!, range,
-      syntax: [syntax("keyword", { from, to: from + keyword.length })] });
-    const choices: { value?: Expression; body: Expression }[] = [];
+    if (keyword === "repeat") return ok({ kind: "repeat", count: condition.value!, indexName, body: body!.value!, range,
+      syntax: [syntax("keyword", { from, to: from + keyword.length }),
+        ...(indexName ? [syntax("declaration", { from: headFrom + head.lastIndexOf(indexName),
+          to: headFrom + head.lastIndexOf(indexName) + indexName.length })] : [])] });
+    const choices: { value?: Expression; when?: Expression; body: Expression }[] = [];
+    const clauseSyntax: SyntaxSpan[] = [];
     const switchBody = tail.slice(1, bodyEnd);
+    let clauseCursor = 0;
     for (const clause of splitTopLevel(switchBody, ";")) {
+      const clauseAt = switchBody.indexOf(clause, clauseCursor);
+      clauseCursor = clauseAt + clause.length + 1;
       const text = clause.trim();
       if (!text) continue;
+      const textFrom = from + tailStart + 1 + clauseAt + clause.indexOf(text);
       const colon = topLevelColon(text);
       if (colon < 0) return fail("ParseError", "Switch clause needs ':'", range);
       const label = text.slice(0, colon).trim();
       const action = text.slice(colon + 1).trim();
       if (!action) return fail("ParseError", "Switch clause needs a body", range);
-      const actionResult = parseExpression(action, from + trimmed.indexOf(action, tailStart));
+      const actionResult = parseExpression(action, textFrom + colon + 1 + text.slice(colon + 1).indexOf(action));
       if (actionResult.reasons.length) return actionResult;
       if (label === "default") choices.push({ body: actionResult.value! });
       else if (label.startsWith("case ")) {
         const valueCode = label.slice(5).trim();
-        const value = parseExpression(valueCode, from + trimmed.indexOf(valueCode, tailStart));
+        const value = parseExpression(valueCode, textFrom + label.indexOf(valueCode, 5));
         if (value.reasons.length) return value;
         choices.push({ value: value.value!, body: actionResult.value! });
+      } else if (label.startsWith("when ")) {
+        const conditionCode = label.slice(5).trim();
+        const when = parseExpression(conditionCode, textFrom + label.indexOf(conditionCode, 5));
+        if (when.reasons.length) return when;
+        choices.push({ when: when.value!, body: actionResult.value! });
       } else return fail("ParseError", `Invalid switch clause '${label}'`, range);
+      clauseSyntax.push(syntax("keyword", { from: textFrom, to: textFrom + label.split(" ")[0].length }));
     }
     return ok({ kind: "switch", selector: condition.value!, choices, range,
-      syntax: [syntax("keyword", { from, to: from + keyword.length })] });
+      syntax: [syntax("keyword", { from, to: from + keyword.length }), ...clauseSyntax] });
   }
   const assignment = topLevelEquals(trimmed);
   if (assignment > 0) {

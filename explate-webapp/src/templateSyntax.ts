@@ -71,7 +71,7 @@ export function unquoted(source: string): string {
   }).join("");
 }
 
-export function functionReferences(source: string, functions: KnownFunction[], dialect: "classic" | "modern" = "classic"): FunctionReference[] {
+export function functionReferences(source: string, functions: KnownFunction[], dialect: "modern" = "modern"): FunctionReference[] {
   const known = new Map(functions.flatMap(item =>
     [item.name, ...Array.from(item.aliases ?? []), ...(dialect === "modern" ? [modernName(item.name)] : [])]
       .map(name => [`${item.kind}:${name}`, item] as const)));
@@ -80,8 +80,11 @@ export function functionReferences(source: string, functions: KnownFunction[], d
     const code = unquoted(source.slice(range.from, range.to));
     const add = (name: string, offset: number, kind: "function" | "instruction") => {
       const item = known.get(`${kind}:${name}`);
-      if (item) result.push({ from: range.from + offset, to: range.from + offset + name.length,
-        signature: item.typeSignature, functionName: item.name, functionKind: item.kind });
+      const from = range.from + offset;
+      if (item && !result.some(reference => reference.from === from && reference.to === from + name.length &&
+          reference.signature === item.typeSignature))
+        result.push({ from, to: from + name.length,
+          signature: item.typeSignature, functionName: item.name, functionKind: item.kind });
     };
     if (range.opening === "%(") {
       const directive = /^\s*([A-Za-z_][\w-]*)/.exec(code);
@@ -94,5 +97,5 @@ export function functionReferences(source: string, functions: KnownFunction[], d
       for (const call of code.matchAll(/\b([A-Za-z_][\w-]*)\s*\(/g))
         add(call[1], call.index ?? 0, "function");
   }
-  return result;
+  return result.sort((left, right) => left.from - right.from);
 }

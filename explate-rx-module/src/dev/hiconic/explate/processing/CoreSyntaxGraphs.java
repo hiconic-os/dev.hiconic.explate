@@ -15,8 +15,8 @@ final class CoreSyntaxGraphs {
 
     private CoreSyntaxGraphs() {}
 
-    static ExplateSyntaxNode configured(String kind, String name, boolean modern) {
-        return modern ? MODERN.get(kind + ":" + name) : null;
+    static ExplateSyntaxNode configured(String kind, String name) {
+        return MODERN.get(kind + ":" + name);
     }
 
     static ExplateSyntaxNode operatorGraph(OperatorForm operator) {
@@ -29,22 +29,21 @@ final class CoreSyntaxGraphs {
         };
     }
 
-    static String operatorSymbol(String kind, String name, boolean modern) {
+    static String operatorSymbol(String kind, String name) {
         // The neutral if statement and the value-bearing ternary expression have separate catalog entries.
         if ("function".equals(kind) && "if".equals(name)) return null;
-        OperatorForm form = modern && kind.equals("function") ? StandardOperatorForms.byFunction(name) : null;
+        OperatorForm form = kind.equals("function") ? StandardOperatorForms.byFunction(name) : null;
         return form == null ? null : form.symbol();
     }
 
-    static ExplateSyntaxNode regularCall(String kind, String name, boolean modern, boolean hasArguments, boolean block) {
+    static ExplateSyntaxNode regularCall(String kind, String name, boolean hasArguments, boolean block) {
         List<ExplateSyntaxNode> parts = new ArrayList<>();
         if (kind.equals("instruction")) parts.add(term("%("));
-        else if (!modern) parts.add(term("("));
-        parts.add(term(modern && kind.equals("function") ? camel(name) : name));
-        if (modern) parts.add(term("("));
+        parts.add(term(kind.equals("function") ? camel(name) : name));
+        parts.add(term("("));
         if (hasArguments) parts.add(slot("arguments", "arguments"));
-        if (modern) parts.add(term(")"));
-        if (kind.equals("instruction") || !modern) parts.add(term(")"));
+        parts.add(term(")"));
+        if (kind.equals("instruction")) parts.add(term(")"));
         ExplateSyntaxNode call = seq(parts);
         return block ? seq(call, slot("template content"), term("%(end)")) : call;
     }
@@ -70,9 +69,9 @@ final class CoreSyntaxGraphs {
         forms.put("declaration:const", replace(languageDeclaration, "keyword", "const"));
         forms.put("instruction:if", seq(directive("if", slot("condition")), slot("then content"),
                 optional(seq(term("%(else)"), slot("else content"))), term("%(end)")));
-        forms.put("instruction:forEach", block(directive("forEach", slot("iterable"), term(","), slot("variable"))));
-        forms.put("instruction:forEachEntry", block(directive("forEachEntry", slot("iterable"), term(","),
-                term("key:"), slot("key name"), term(","), term("value:"), slot("value name"))));
+        forms.put("instruction:forEach", block(directive("foreach", term("const"), slot("item"), term("of"), slot("collection"))));
+        forms.put("instruction:forEachEntry", block(directive("foreach", term("const"), slot("key"), term(","),
+                term("const"), slot("value"), term("of"), slot("map"))));
         forms.put("instruction:while", block(directive("while", slot("condition"))));
         forms.put("instruction:repeat", block(directive("repeat", slot("count"),
                 optional(seq(term(","), slot("indexVariable"))))));
@@ -94,8 +93,10 @@ final class CoreSyntaxGraphs {
                 slot("result expression"), term("}")));
         forms.put("function:let", seq(term("let"), slot("name"), optional(seq(term(":"), slot("type"))),
                 term("="), slot("value")));
-        forms.put("function:forEach", seq(term("for"), term("("), choice(empty(), term("let"), term("const")),
+        forms.put("function:forEach", seq(term("foreach"), term("("), choice(empty(), term("let"), term("const")),
                 slot("item"), term("of"), slot("collection"), term(")"), term("{"), slot("body"), term("}")));
+        forms.put("function:forEachEntry", seq(term("foreach"), term("("), term("const"), slot("key"), term(","),
+                term("const"), slot("value"), term("of"), slot("map"), term(")"), term("{"), slot("body"), term("}")));
         forms.put("function:while", seq(term("while"), term("("), slot("condition"), term(")"),
                 term("{"), slot("body"), term("}")));
         forms.put("function:repeat", seq(term("repeat"), term("("), slot("count"), term(")"),

@@ -23,8 +23,8 @@ export interface ExplateCaseSource {
   resource(useCaseId: string, key: string): Promise<Blob>;
   type(useCaseId: string, typeSignature: string): Promise<ExplateType>;
   functions(useCaseId: string): Promise<ExplateFunctions>;
-  html(useCaseId: string, source: string, syntaxDialect: "classic" | "modern"): Promise<ExplateHtmlResult>;
-  validate(useCaseId: string, source: string, syntaxDialect: "classic" | "modern"): Promise<boolean>;
+  html(useCaseId: string, source: string): Promise<ExplateHtmlResult>;
+  validate(useCaseId: string, source: string): Promise<boolean>;
   document(useCaseId: string, docxBase64: string): Promise<ExplateDocumentResult>;
 }
 
@@ -63,12 +63,12 @@ export class ExplateApi implements ExplateCaseSource {
     const request = GetExplateFunctions.create(); request.useCaseId = useCaseId;
     return this.evaluate<ExplateFunctions>(request);
   }
-  html(useCaseId: string, source: string, syntaxDialect: "classic" | "modern" = "classic") {
-    const request = EvaluateExplateHtml.create(); request.useCaseId = useCaseId; request.source = source; request.syntaxDialect = syntaxDialect;
+  html(useCaseId: string, source: string) {
+    const request = EvaluateExplateHtml.create(); request.useCaseId = useCaseId; request.source = source;
     return this.evaluate<ExplateHtmlResult>(request);
   }
-  validate(useCaseId: string, source: string, syntaxDialect: "classic" | "modern" = "classic") {
-    const request = ValidateExplateHtml.create(); request.useCaseId = useCaseId; request.source = source; request.syntaxDialect = syntaxDialect;
+  validate(useCaseId: string, source: string) {
+    const request = ValidateExplateHtml.create(); request.useCaseId = useCaseId; request.source = source;
     return this.evaluate<boolean>(request);
   }
   document(useCaseId: string, docxBase64: string) {

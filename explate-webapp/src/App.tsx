@@ -17,7 +17,7 @@ import { evaluateInBrowser } from "./browserEvaluation";
 import { deployCaseModels } from "./caseModels";
 
 type Crumb = { label: string; signature: string; path?: string; property?: ExplateProperty };
-type PlayExample = { id: string; title: string; source: string; dialect: "classic" | "modern" };
+type PlayExample = { id: string; title: string; source: string };
 type View = { kind: "overview" | "play" | "document" | "type" | "model" | "functions" | "members" | "instructions" | "declarations" | "function" | "guide" | "forms" | "form" | "defaults"; title: string; mode?: "source" | "visual"; signature?: string; path?: string; trail?: Crumb[]; property?: ExplateProperty; example?: PlayExample };
 const list = <T,>(value: Iterable<T> | null | undefined): T[] => value ? Array.from(value) : [];
 const shortType = (signature: string) => signature.replace(/(?:[\w$]+\.)+([\w$]+)/g, "$1");
@@ -62,7 +62,6 @@ export function App() {
   const [views, setViews] = createSignal<View[]>([{ kind: "overview", title: "Overview" }]);
   const [active, setActive] = createSignal(0);
   const [source, setSource] = createSignal("");
-  const [syntaxDialect, setSyntaxDialect] = createSignal<"classic" | "modern">("modern");
   const [html, setHtml] = createSignal("");
   const [sourceView, setSourceView] = createSignal<"template" | "input">("template");
   const [resultView, setResultView] = createSignal<"rendered" | "html">("rendered");
@@ -95,8 +94,8 @@ export function App() {
   const [languageTypeDetails, setLanguageTypeDetails] = createSignal<ExplateType[]>([]);
   const [caseLoad, setCaseLoad] = createSignal<{ caseId: string; status: "loading" | "ready" | "failed"; error?: string }>();
   const editorTypes = createMemo(() => [...modelTypes(), ...languageTypeDetails()]);
-  const caseStates = new Map<string, { views: View[]; active: number; source: string; html: string; syntaxDialect: "classic" | "modern" }>();
-  const playStates = new Map<string, { source: string; html: string; dialect: "classic" | "modern" }>();
+  const caseStates = new Map<string, { views: View[]; active: number; source: string; html: string }>();
+  const playStates = new Map<string, { source: string; html: string }>();
   const catalogFilters = new Map<string, { text: string; category: string }>();
   const editorTypeCache = new Map<string, ExplateType>();
   const t = (key: string) => translate(language(), key);
@@ -188,20 +187,20 @@ export function App() {
   const playExamples = (mode: "source" | "visual"): PlayExample[] => {
     const useCase = selected();
     if (!useCase) return [];
-    if (mode === "visual") return [{ id: "default", title: t("useCaseExample"), dialect: "modern",
+    if (mode === "visual") return [{ id: "default", title: t("useCaseExample"),
       source: useCase.visualExampleTemplate ?? "<article><h1>Template</h1><p>Text</p></article>" }];
     const modern: PlayExample[] = [
-      { id: "strings", title: t("exampleStrings"), dialect: "modern", source: `<article>\n  <h2>Strings</h2>\n  <p>Literal: ${'${"Hello, " + "world!"}'}</p>\n  <p>Number: ${'${"Items: " + 3}'}</p>\n  <p>Function: ${'${concat("Hello", " ", "Ada")}'}</p>\n</article>` },
-      { id: "blocks", title: t("exampleBlocks"), dialect: "modern", source: `<article>\n  <p>${'${const label = "Order"; label + " ready"}'}</p>\n  <p>${'${3 > 2 ? "yes" : "no"}'}</p>\n</article>` },
-      { id: "loops", title: t("exampleLoops"), dialect: "modern", source: `<article>\n  <p>Names: %{ foreach (const word of list<string>["Ada", "Grace"]) { emit(word + " "); } }</p>\n</article>` },
-      { id: "literals", title: t("exampleLiterals"), dialect: "modern", source: `<article>\n  <p>List: ${'${const labels: list<string> = ["draft", "ready"]; labels[1]}'}</p>\n  <p>Map: ${'${const prices: map<string, integer> = { "book": 12, "pen": 3 }; prices["pen"]}'}</p>\n</article>` },
+      { id: "strings", title: t("exampleStrings"), source: `<article>\n  <h2>Strings</h2>\n  <p>Literal: ${'${"Hello, " + "world!"}'}</p>\n  <p>Number: ${'${"Items: " + 3}'}</p>\n  <p>Function: ${'${concat("Hello", " ", "Ada")}'}</p>\n</article>` },
+      { id: "blocks", title: t("exampleBlocks"), source: `<article>\n  <p>${'${const label = "Order"; label + " ready"}'}</p>\n  <p>${'${3 > 2 ? "yes" : "no"}'}</p>\n</article>` },
+      { id: "loops", title: t("exampleLoops"), source: `<article>\n  <p>Names: %{ foreach (const word of list<string>["Ada", "Grace"]) { emit(word + " "); } }</p>\n</article>` },
+      { id: "literals", title: t("exampleLiterals"), source: `<article>\n  <p>List: ${'${const labels: list<string> = ["draft", "ready"]; labels[1]}'}</p>\n  <p>Map: ${'${const prices: map<string, integer> = { "book": 12, "pen": 3 }; prices["pen"]}'}</p>\n</article>` },
     ];
     return [
-      { id: "default", title: t("useCaseExample"), source: useCase.exampleTemplate ?? "", dialect: "modern" as const },
+      { id: "default", title: t("useCaseExample"), source: useCase.exampleTemplate ?? "" },
       ...modern,
       ...functions().filter(item => item.exampleTemplate).map(item => ({
         id: `function:${functionKey(item)}`, title: `${t(item.kind === "instruction" ? "instructions" : item.kind === "declaration" ? "declarations" : item.kind === "member" ? "functions" : "languageElements")} · ${item.name}`,
-        source: item.exampleTemplate!, dialect: "modern" as const,
+        source: item.exampleTemplate!,
       })),
     ];
   };
@@ -292,10 +291,10 @@ export function App() {
     savePlay();
     if (previous && (current()?.kind === "functions" || current()?.kind === "instructions" || current()?.kind === "declarations"))
       catalogFilters.set(`${previous.useCaseId}:${current().kind}`, { text: filter(), category: functionCategoryFilter() });
-    if (previous) caseStates.set(previous.useCaseId, { views: views(), active: active(), source: source(), html: html(), syntaxDialect: syntaxDialect() });
+    if (previous) caseStates.set(previous.useCaseId, { views: views(), active: active(), source: source(), html: html() });
     const saved = caseStates.get(useCase.useCaseId);
     editorTypeCache.clear();
-    setSelected(useCase); setCaseLoad({ caseId: useCase.useCaseId, status: "loading" }); setCaseEnvelope(undefined); setSource(saved?.source ?? useCase.exampleTemplate ?? ""); setHtml(saved?.html ?? ""); setSyntaxDialect("modern"); setType(undefined); setFunctions([]); setModelTypes([]); setLanguageTypeDetails([]); setBusy(false);
+    setSelected(useCase); setCaseLoad({ caseId: useCase.useCaseId, status: "loading" }); setCaseEnvelope(undefined); setSource(saved?.source ?? useCase.exampleTemplate ?? ""); setHtml(saved?.html ?? ""); setType(undefined); setFunctions([]); setModelTypes([]); setLanguageTypeDetails([]); setBusy(false);
     setDocxBase64(""); setDocxName(""); if (pdfUrl()) URL.revokeObjectURL(pdfUrl()); setPdfUrl("");
     setViews(saved?.views ?? [{ kind: "overview", title: "Overview" }]); setActive(saved?.active ?? 0); setError(""); setDiagnostics([]);
     const restoredKind = current()?.kind;
@@ -488,7 +487,7 @@ export function App() {
   function playKey(view: View) { return `${selected()?.useCaseId}:${view.mode ?? "source"}:${view.signature ?? "default"}`; }
   function savePlay() {
     const view = current();
-    if (view?.kind === "play") playStates.set(playKey(view), { source: source(), html: html(), dialect: syntaxDialect() });
+    if (view?.kind === "play") playStates.set(playKey(view), { source: source(), html: html() });
   }
   function activate(index: number) {
     if (index === active()) return;
@@ -506,7 +505,7 @@ export function App() {
     if (view?.kind === "play") {
       const saved = playStates.get(playKey(view));
       setSource(saved?.source ?? view.example?.source ?? playExamples(view.mode ?? "source")[0]?.source ?? "");
-      setSyntaxDialect("modern");
+
       setHtml(saved?.html ?? "");
       setError(""); setDiagnostics([]);
     }
@@ -579,7 +578,7 @@ export function App() {
       if (wasActive && current()?.kind === "play") {
         const view = current(); const saved = playStates.get(playKey(view));
         setSource(saved?.source ?? view.example?.source ?? "");
-        setHtml(saved?.html ?? ""); setSyntaxDialect("modern");
+        setHtml(saved?.html ?? "");
       }
     }
     updateRoute();
@@ -593,10 +592,10 @@ export function App() {
     const engine = evaluationEngine();
     setBusy(true); setError(""); setDiagnostics([]); setHtml("");
     try { const result = engine === "browser" ? await (async () => {
-        const local = await evaluateInBrowser(template, selected()!, editorTypes(), false, syntaxDialect(), functions(), caseEnvelope(), api()!);
+        const local = await evaluateInBrowser(template, selected()!, editorTypes(), false, functions(), caseEnvelope(), api()!);
         if (local.reason) throw new ExplateRequestError(local.reason, local.diagnostics);
         return local.html ?? "";
-      })() : (await timeout(api()!.html(useCaseId, template, syntaxDialect()), 20000, t("timeout"))).generatedHtml;
+      })() : (await timeout(api()!.html(useCaseId, template), 20000, t("timeout"))).generatedHtml;
       if (selected()?.useCaseId === useCaseId && source() === template && evaluationEngine() === engine) setHtml(result); }
     catch (caught) { if (selected()?.useCaseId === useCaseId && source() === template && evaluationEngine() === engine) fail(caught); }
     finally { if (selected()?.useCaseId === useCaseId) setBusy(false); }
@@ -606,16 +605,15 @@ export function App() {
     setSource(value); setError(""); setDiagnostics([]);
     if (validationTimer) clearTimeout(validationTimer);
     const useCaseId = selected()?.useCaseId;
-    const dialect = syntaxDialect();
     const engine = evaluationEngine();
     if (!useCaseId || (engine === "server" && !api())) return;
     validationTimer = window.setTimeout(async () => {
-      if (selected()?.useCaseId !== useCaseId || source() !== value || syntaxDialect() !== dialect || evaluationEngine() !== engine) return;
+      if (selected()?.useCaseId !== useCaseId || source() !== value || evaluationEngine() !== engine) return;
       try {
         if (engine === "browser") {
-          const local = await evaluateInBrowser(value, selected()!, editorTypes(), true, dialect);
+          const local = await evaluateInBrowser(value, selected()!, editorTypes(), true);
           if (local.reason) throw new ExplateRequestError(local.reason, local.diagnostics);
-        } else await api()!.validate(useCaseId, value, dialect);
+        } else await api()!.validate(useCaseId, value);
         if (selected()?.useCaseId === useCaseId && source() === value && evaluationEngine() === engine) setDiagnostics([]);
       } catch (caught) {
         if (selected()?.useCaseId === useCaseId && source() === value && evaluationEngine() === engine)
@@ -804,7 +802,7 @@ export function App() {
             <Show when={selected()?.documentPreviewAvailable}><button onClick={() => open({ kind: "document", title: t("docx") })}><FileText size={21}/><strong>{t("docx")}</strong><span>{t("docxHint")}</span></button></Show>
           </div>
         </div></Show>
-        <Show when={current()?.kind === "forms" || current()?.kind === "form"}><TemplateForms dialect={syntaxDialect()} translate={t}
+        <Show when={current()?.kind === "forms" || current()?.kind === "form"}><TemplateForms translate={t}
           selected={current()?.kind === "form" ? current()?.signature as TemplateForm : undefined}
           select={form => open({ kind: "form", title: t(`templateForm_${form}`), signature: form })}
           overview={() => open({ kind: "forms", title: t("templateForms") })}
@@ -820,7 +818,7 @@ export function App() {
               onChange={value => { setEvaluationEngine(value as "server" | "browser"); editSource(source()); }}/></Show>
             <button class="primary icon-button" disabled={busy() || (evaluationEngine() === "browser" && caseLoad()?.status !== "ready")} onClick={() => void evaluate()}><Play size={16} fill="currentColor"/>{busy() ? t("evaluating") : t("evaluate")}</button>
           </div></div>
-          <div class="play-grid" style={`grid-template-columns:${sourcePercent()}% 10px minmax(0, 1fr)`}><section class="pane"><div class="editor-pane-head result-tabs" role="tablist" aria-label={t("source")}><button role="tab" aria-selected={sourceView() === "template"} class={sourceView() === "template" ? "active" : ""} onClick={() => setSourceView("template")}><FileCode2 size={15}/>{t("source")}</button><button role="tab" aria-selected={sourceView() === "input"} class={sourceView() === "input" ? "active" : ""} onClick={() => setSourceView("input")}><Boxes size={15}/>{t("exampleInput")}</button></div><Show when={sourceView() === "template"} fallback={<pre class="pane-code-source">{(() => { try { return JSON.stringify(JSON.parse(selected()?.exampleInput ?? "{}"), null, 2); } catch { return selected()?.exampleInput ?? ""; } })()}</pre>}><Show when={current()?.mode === "visual"} fallback={<SourceEditor value={source()} onChange={editSource} dialect={syntaxDialect()} theme={theme()} error={error()} diagnostics={diagnostics()} rootType={selected()?.inputType} modelTypes={editorTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction} onTypeJump={jumpToType}/>}><WysiwygEditor value={source()} onChange={editSource} dialect={syntaxDialect()} theme={theme()} diagnostics={diagnostics()} rootType={selected()?.inputType} modelTypes={editorTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction} onTypeJump={jumpToType} label={t}/></Show></Show></section>
+          <div class="play-grid" style={`grid-template-columns:${sourcePercent()}% 10px minmax(0, 1fr)`}><section class="pane"><div class="editor-pane-head result-tabs" role="tablist" aria-label={t("source")}><button role="tab" aria-selected={sourceView() === "template"} class={sourceView() === "template" ? "active" : ""} onClick={() => setSourceView("template")}><FileCode2 size={15}/>{t("source")}</button><button role="tab" aria-selected={sourceView() === "input"} class={sourceView() === "input" ? "active" : ""} onClick={() => setSourceView("input")}><Boxes size={15}/>{t("exampleInput")}</button></div><Show when={sourceView() === "template"} fallback={<pre class="pane-code-source">{(() => { try { return JSON.stringify(JSON.parse(selected()?.exampleInput ?? "{}"), null, 2); } catch { return selected()?.exampleInput ?? ""; } })()}</pre>}><Show when={current()?.mode === "visual"} fallback={<SourceEditor value={source()} onChange={editSource} theme={theme()} error={error()} diagnostics={diagnostics()} rootType={selected()?.inputType} modelTypes={editorTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction} onTypeJump={jumpToType}/>}><WysiwygEditor value={source()} onChange={editSource} theme={theme()} diagnostics={diagnostics()} rootType={selected()?.inputType} modelTypes={editorTypes()} functions={functions()} resolveType={resolveEditorType} onJump={jumpToPath} onFunctionJump={jumpToFunction} onTypeJump={jumpToType} label={t}/></Show></Show></section>
             <div class="splitter play-splitter" role="separator" aria-label="Resize template and preview" aria-orientation="vertical" onPointerDown={resizePlay}/>
             <section class="pane result"><div class="result-tabs" role="tablist" aria-label={t("result")}><button role="tab" aria-selected={resultView() === "rendered"} class={resultView() === "rendered" ? "active" : ""} onClick={() => setResultView("rendered")}><Sparkles size={15}/>{t("result")}</button><button role="tab" aria-selected={resultView() === "html"} class={resultView() === "html" ? "active" : ""} onClick={() => setResultView("html")}><Code2 size={15}/>{t("generated")}</button></div><Show when={resultView() === "rendered"} fallback={<pre class="pane-code-source">{html()}</pre>}><iframe ref={element => previewFrame = element} onLoad={updatePreview} title={t("result")} sandbox="allow-same-origin" srcdoc={'<!doctype html><html><head><meta charset="utf-8"><style>html{font:15px/1.6 system-ui,sans-serif;background:#172332;color:#e9edf4}html[data-theme=light]{color-scheme:light;background:#f8f6f0;color:#273545}body{margin:24px}a{color:#8bd4df}html[data-theme=light] a{color:#116b79}table{border-collapse:collapse}td,th{border:1px solid currentColor;padding:.4em}</style></head><body></body></html>'}/></Show></section></div>
         </div></Show>
@@ -852,21 +850,21 @@ export function App() {
           <div class="filter-pills category-filters"><button class={functionCategoryFilter() === "all" ? "selected" : ""} onClick={() => setFunctionCategoryFilter("all")}>{t("all")}</button><For each={availableCategories()}>{category => <button class={functionCategoryFilter() === category ? "selected" : ""} onClick={() => setFunctionCategoryFilter(category)}>{t(category)}</button>}</For></div>
           <div class="function-list"><For each={filteredFunctions()}>{item => <button class="function-card" onClick={() => open({ kind: "function", title: functionTitle(item), signature: functionKey(item) })}><div class="function-card-head"><span class="function-card-name"><Show when={item.kind === "member"}><span class="function-owner">{shortType(item.receiverType ?? "")}<span class="function-owner-dot">.</span></span></Show><Show when={item.operatorSymbol} fallback={<strong>{item.name}</strong>}>{symbol => <strong class="operator-card-title"><code>{symbol()}</code><span>({item.name})</span></strong>}</Show></span><span class="function-card-badges"><span class="function-category">{t(functionCategory(item))}</span><Show when={functionCategoryFilter() !== "all" && functionCategoryFilter() !== functionCategory(item)}><span class="function-category">{t(functionCategoryFilter())}</span></Show></span></div><Show when={functionDescription(item) ?? functionGuide(item)}><p class="function-card-preview">{functionDescription(item) ?? functionGuide(item)}</p></Show></button>}</For></div>
         </div></Show>
-        <Show when={current()?.kind === "function"}><div class="detail"><div class="eyebrow">{activeFunction()?.kind === "instruction" ? t("instructions") : activeFunction()?.kind === "declaration" ? t("declarations") : activeFunction()?.kind === "member" ? t("functions") : t("languageElements")}</div><h2>{activeFunction() ? functionTitle(activeFunction()!) : ""}</h2><Show when={functionModelType()}>{signature => <p class="function-model-link"><strong>{t("modelEntity")}:</strong> <button class="type-link" onClick={() => open({ kind: "type", title: shortType(signature()), signature: signature() })}><TypeGlyph signature={signature()}/><code>{signature()}</code></button></p>}</Show><div class="function-card-badges"><For each={activeFunction() ? functionCategories(activeFunction()!) : []}>{category => <span class="function-category">{t(category)}</span>}</For></div><Show when={activeFunction()?.kind === "member"}><p><strong>{t("type")}:</strong> <TypeReference signature={activeFunction()?.receiverType ?? "object"}/> · <strong>{t("evaluatesTo")}:</strong> <TypeReference signature={activeFunction()?.resultType ?? "object"}/></p><pre class="function-example">{activeFunction()?.exampleSyntax}</pre></Show><Show when={activeFunction() && functionDescription(activeFunction()!)}><div class="function-explanation"><strong>{t("packaged")}</strong><p>{functionDescription(activeFunction()!)}</p></div></Show><Show when={activeFunction() && functionGuide(activeFunction()!)}><p>{functionGuide(activeFunction()!)}</p></Show><Show when={activeFunction()?.kind !== "member" && activeFunction()}>{item => <SyntaxDiagram item={item()} translate={t} onNavigate={target => { if (target === "functions" || target === "instructions") openCatalog(target); }}/>}</Show><Show when={activeFunction()?.exampleTemplate}><h3>{t("example")}</h3><HighlightedCode class="function-example" source={activeFunction()?.exampleTemplate ?? ""}/><button class="subtle icon-button" onClick={() => { const item = activeFunction(); if (item) open({ kind: "play", title: functionTitle(item), signature: `function:${functionKey(item)}`, example: { id: `function:${functionKey(item)}`, title: functionTitle(item), source: item.exampleTemplate ?? "", dialect: selected()?.syntaxDialect === "modern" ? "modern" : "classic" } }); }}><Play size={15}/>{t("try")}</button></Show><Show when={activeArguments().length}><h3>{activeFunction()?.kind === "member" ? t("arguments") : t("properties")}</h3><div class="property-table-wrap"><table class="property-table"><thead><tr><th class="argument-position">#</th><th>{t("property")}</th><th>{t("type")}</th><th>{t("description")}</th></tr></thead><tbody><For each={activeArguments()}>{argument => <tr><td class="argument-position">{positionalIndex(argument.name) >= 0 ? positionalIndex(argument.name) + 1 : ""}</td><td><strong>{argument.name}</strong></td><td><TypeReference signature={argument.typeSignature}/></td><td>{argument.description}</td></tr>}</For></tbody></table></div></Show><Show when={activeFunction()?.kind !== "member"}><p class="result-type-note"><strong>{t("evaluatesTo")}:</strong> {activeFunction()?.resultType ? <TypeReference signature={activeFunction()!.resultType}/> : t(activeFunction()?.kind === "instruction" ? "templateEffect" : "contextualValue")}</p></Show></div></Show>
+        <Show when={current()?.kind === "function"}><div class="detail"><div class="eyebrow">{activeFunction()?.kind === "instruction" ? t("instructions") : activeFunction()?.kind === "declaration" ? t("declarations") : activeFunction()?.kind === "member" ? t("functions") : t("languageElements")}</div><h2>{activeFunction() ? functionTitle(activeFunction()!) : ""}</h2><Show when={functionModelType()}>{signature => <p class="function-model-link"><strong>{t("modelEntity")}:</strong> <button class="type-link" onClick={() => open({ kind: "type", title: shortType(signature()), signature: signature() })}><TypeGlyph signature={signature()}/><code>{signature()}</code></button></p>}</Show><div class="function-card-badges"><For each={activeFunction() ? functionCategories(activeFunction()!) : []}>{category => <span class="function-category">{t(category)}</span>}</For></div><Show when={activeFunction()?.kind === "member"}><p><strong>{t("type")}:</strong> <TypeReference signature={activeFunction()?.receiverType ?? "object"}/> · <strong>{t("evaluatesTo")}:</strong> <TypeReference signature={activeFunction()?.resultType ?? "object"}/></p><pre class="function-example">{activeFunction()?.exampleSyntax}</pre></Show><Show when={activeFunction() && functionDescription(activeFunction()!)}><div class="function-explanation"><strong>{t("packaged")}</strong><p>{functionDescription(activeFunction()!)}</p></div></Show><Show when={activeFunction() && functionGuide(activeFunction()!)}><p>{functionGuide(activeFunction()!)}</p></Show><Show when={activeFunction()?.kind !== "member" && activeFunction()}>{item => <SyntaxDiagram item={item()} translate={t} onNavigate={target => { if (target === "functions" || target === "instructions") openCatalog(target); }}/>}</Show><Show when={activeFunction()?.exampleTemplate}><h3>{t("example")}</h3><HighlightedCode class="function-example" source={activeFunction()?.exampleTemplate ?? ""}/><button class="subtle icon-button" onClick={() => { const item = activeFunction(); if (item) open({ kind: "play", title: functionTitle(item), signature: `function:${functionKey(item)}`, example: { id: `function:${functionKey(item)}`, title: functionTitle(item), source: item.exampleTemplate ?? "" } }); }}><Play size={15}/>{t("try")}</button></Show><Show when={activeArguments().length}><h3>{activeFunction()?.kind === "member" ? t("arguments") : t("properties")}</h3><div class="property-table-wrap"><table class="property-table"><thead><tr><th class="argument-position">#</th><th>{t("property")}</th><th>{t("type")}</th><th>{t("description")}</th></tr></thead><tbody><For each={activeArguments()}>{argument => <tr><td class="argument-position">{positionalIndex(argument.name) >= 0 ? positionalIndex(argument.name) + 1 : ""}</td><td><strong>{argument.name}</strong></td><td><TypeReference signature={argument.typeSignature}/></td><td>{argument.description}</td></tr>}</For></tbody></table></div></Show><Show when={activeFunction()?.kind !== "member"}><p class="result-type-note"><strong>{t("evaluatesTo")}:</strong> {activeFunction()?.resultType ? <TypeReference signature={activeFunction()!.resultType}/> : t(activeFunction()?.kind === "instruction" ? "templateEffect" : "contextualValue")}</p></Show></div></Show>
         <Show when={current()?.kind === "defaults"}><div class="detail guide"><h2>{t("defaults")}</h2><dl class="default-values"><dt>{t("locale")}</dt><dd>{selected()?.defaultLocale}</dd><dt>{t("zone")}</dt><dd>{selected()?.defaultZoneId}</dd><dt>Date</dt><dd><code>{selected()?.defaultTemporalDatePattern || t("standardNumber")}</code></dd><dt>Time</dt><dd><code>{selected()?.defaultTemporalTimePattern || t("standardNumber")}</code></dd><dt>DateTime</dt><dd><code>{selected()?.defaultTemporalDateTimePattern || t("standardNumber")}</code></dd><dt>{t("datePattern")} · date</dt><dd><code>{selected()?.defaultDatePattern}</code></dd><dt>{t("numberPattern")}</dt><dd><code>{selected()?.defaultNumberPattern || t("standardNumber")}</code></dd></dl></div></Show>
         <Show when={current()?.kind === "guide"}><div class="detail guide"><div class="eyebrow">PlateScript · {t("guide")}</div><h2>{t("guideTitle")}</h2><p>{t("guideIntro")}</p>
           <nav class="guide-toc"><a href="#guide-overview">{t("guideOverview")}</a><a href="#guide-model">{t("guideModel")}</a><a href="#guide-escapes">{t("templateForms")}</a><a href="#guide-expressions">{t("guideExpressions")}</a><a href="#guide-functions">{t("languageElements")}</a><a href="#guide-instructions">{t("guideInstructions")}</a><a href="#guide-flow">{t("guideFlow")}</a><a href="#guide-collections">{t("guideCollections")}</a><a href="#guide-formats">{t("guideFormats")}</a><Show when={selected()?.documentPreviewAvailable}><a href="#guide-word">{t("wordPreview")}</a></Show><a href="#guide-errors">{t("guideErrors")}</a></nav>
           <section id="guide-overview"><h3>{t("guideOverview")}</h3><p>{t("guideOverviewText")}</p><div class="guide-steps"><span>{t("inputType")}</span><ChevronRight size={16}/><span>Parse</span><ChevronRight size={16}/><span>{t("evaluate")}</span><ChevronRight size={16}/><span>{t("result")}</span></div></section>
           <section id="guide-model"><h3>{t("guideModel")}</h3><p>{t("guideModelText")}</p><div class="guide-meta"><strong>{t("inputModel")}</strong><code>{selected()?.inputModel}</code><strong>{t("instructionModel")}</strong><code>{selected()?.instructionModel}</code><strong>{t("inputType")}</strong><code>{selected()?.inputType}</code></div><p>{t("guideModelDetail")}</p></section>
           <section id="guide-escapes"><h3>{t("templateForms")}</h3><p>{t("templateFormsIntro")}</p><p>{t("templateFormsBoundary")}</p><button class="subtle icon-button" onClick={() => open({ kind: "forms", title: t("templateForms") })}><Braces size={15}/>{t("templateForms")}</button></section>
-          <section id="guide-expressions"><h3>{t("guideExpressions")}</h3><p>{t(syntaxDialect() === "modern" ? "modernGuideExpressions" : "guideExpressionText")}</p><HighlightedCode source={syntaxDialect() === "modern" ? "${input.customer.firstName}\n${greeting(input.customer.firstName)}\n${\"Items: \" + 3}\n${const label = \"Ready\"; label + \"!\"}" : "${input.customer.firstName}\n${(greeting input.customer.firstName)}"}/><p>{t("guideExpressionDetail")}</p><h4>{t("guideScope")}</h4><p>{t("guideScopeText")}</p></section>
-          <section id="guide-functions"><h3>{t("languageElements")}</h3><p>{t("functionCatalogIntro")}</p><p>{t("operatorGuide")}</p><HighlightedCode source={syntaxDialect() === "modern" ? "2 + 3 * 4\n!input.active\ninput.total > 20 ? \"High\" : \"Standard\"\nforeach (const line of input.lines) { emit(line.product); }" : "(add 2 (multiply 3 4))\n(not input.active)"}/><button class="subtle icon-button" onClick={() => openCatalog("functions")}><Braces size={15}/>{t("languageElements")}</button></section>
-          <section id="guide-instructions"><h3>{t("guideInstructions")}</h3><p>{t(syntaxDialect() === "modern" ? "modernGuideInstructions" : "guideInstructionText")}</p><HighlightedCode source={syntaxDialect() === "modern" ? "%(foreach (const line of input.lines))\n  <li>${line.product}</li>\n%(end)" : "%(for-each input.lines line)\n  <li>${line.product}</li>\n%(end)"}/><p>{t("instructionCatalogIntro")}</p><button class="subtle icon-button" onClick={() => openCatalog("instructions")}><ListTree size={15}/>{t("instructions")}</button><button class="subtle icon-button" onClick={() => open({ kind: "forms", title: t("templateForms") })}><Braces size={15}/>{t("templateForms")}</button></section>
-          <section id="guide-flow"><h3>{t("guideFlow")}</h3><p>{t(syntaxDialect() === "modern" ? "modernGuideFlow" : "guideFlowText")}</p><HighlightedCode source={syntaxDialect() === "modern" ? "%{\n  foreach (const word of list<string>[\"Ada\", \"Grace\"]) {\n    emit(word + \" \");\n  }\n}\n\n%(foreach (const line of input.lines))\n  <li>${line.product}</li>\n%(end)" : "%(if input.active)\n  <p>${input.name}</p>\n%(else)\n  <p>Inactive</p>\n%(end)\n\n%(for-each-entry input.itemsById key: id value: item)\n  ${id}: ${item.name}\n%(empty)\n  no items\n%(end)"}/></section>
-          <section id="guide-collections"><h3>{t("guideCollections")}</h3><p>{t("guideCollectionsText")}</p><p>{t("guideCollectionDetail")}</p><Show when={syntaxDialect() === "modern"}><p>{t("modernGuideLiterals")}</p><HighlightedCode source={"${const labels: list<string> = [\"draft\", \"ready\"]; labels[1]}\n${const prices: map<string, integer> = { \"book\": 12 }; prices[\"book\"]}\n${const person: Person = { name: \"Ada\", address: { city: \"Berlin\" } }; person.name}\n${Person { name: \"Ada\" }}"}/></Show><h4>{t("guideWhitespace")}</h4><p>{t("guideWhitespaceText")}</p></section>
+          <section id="guide-expressions"><h3>{t("guideExpressions")}</h3><p>{t("modernGuideExpressions")}</p><HighlightedCode source={"${input.customer.firstName}\n${greeting(input.customer.firstName)}\n${\"Items: \" + 3}\n${const label = \"Ready\"; label + \"!\"}"}/><p>{t("guideExpressionDetail")}</p><h4>{t("guideScope")}</h4><p>{t("guideScopeText")}</p></section>
+          <section id="guide-functions"><h3>{t("languageElements")}</h3><p>{t("functionCatalogIntro")}</p><p>{t("operatorGuide")}</p><HighlightedCode source={"2 + 3 * 4\n!input.active\ninput.total > 20 ? \"High\" : \"Standard\"\nforeach (const line of input.lines) { emit(line.product); }"}/><button class="subtle icon-button" onClick={() => openCatalog("functions")}><Braces size={15}/>{t("languageElements")}</button></section>
+          <section id="guide-instructions"><h3>{t("guideInstructions")}</h3><p>{t("modernGuideInstructions")}</p><HighlightedCode source={"%(foreach (const line of input.lines))\n  <li>${line.product}</li>\n%(end)"}/><p>{t("instructionCatalogIntro")}</p><button class="subtle icon-button" onClick={() => openCatalog("instructions")}><ListTree size={15}/>{t("instructions")}</button><button class="subtle icon-button" onClick={() => open({ kind: "forms", title: t("templateForms") })}><Braces size={15}/>{t("templateForms")}</button></section>
+          <section id="guide-flow"><h3>{t("guideFlow")}</h3><p>{t("modernGuideFlow")}</p><HighlightedCode source={"%{\n  foreach (const word of list<string>[\"Ada\", \"Grace\"]) {\n    emit(word + \" \");\n  }\n}\n\n%(foreach (const line of input.lines))\n  <li>${line.product}</li>\n%(end)"}/></section>
+          <section id="guide-collections"><h3>{t("guideCollections")}</h3><p>{t("guideCollectionsText")}</p><p>{t("guideCollectionDetail")}</p><Show when={true}><p>{t("modernGuideLiterals")}</p><HighlightedCode source={"${const labels: list<string> = [\"draft\", \"ready\"]; labels[1]}\n${const prices: map<string, integer> = { \"book\": 12 }; prices[\"book\"]}\n${const person: Person = { name: \"Ada\", address: { city: \"Berlin\" } }; person.name}\n${Person { name: \"Ada\" }}"}/></Show><h4>{t("guideWhitespace")}</h4><p>{t("guideWhitespaceText")}</p></section>
           <section id="guide-formats"><h3>{t("guideFormats")}</h3><p>{t("guideFormatsText")}</p><p>{t("guideFormatDetail")}</p><p>{t("guideSafetyText")}</p><button class="subtle icon-button" onClick={() => open({ kind: "defaults", title: t("defaults") })}><Tags size={15}/>{t("defaults")}</button></section>
           <Show when={selected()?.documentPreviewAvailable}><section id="guide-word"><h3>{t("wordPreview")}</h3><p>{t("guideWordDetail")}</p><HighlightedCode source={"${input.salutation} ${input.lastName}"}/><p>{t("guideWordLayout")}</p><p>{t("guideWordDeep")}</p><button class="subtle icon-button" onClick={() => open({ kind: "document", title: t("wordPreview") })}><FileText size={15}/>{t("wordPreview")}</button></section></Show>
-          <section id="guide-errors"><h3>{t("guideErrors")}</h3><p>{t("guideErrorsText")}</p><HighlightedCode source={syntaxDialect() === "modern" ? "${formatNumber(input.total, \"#,##0.00\")}" : "${(format-number input.total \"#,##0.00\")}"}/><p>{t("guideErrorDetail")}</p><h4>{t("guideValidate")}</h4><p>{t("guideValidateText")}</p></section>
+          <section id="guide-errors"><h3>{t("guideErrors")}</h3><p>{t("guideErrorsText")}</p><HighlightedCode source={"${input.total.format(\"#,##0.00\")}"}/><p>{t("guideErrorDetail")}</p><h4>{t("guideValidate")}</h4><p>{t("guideValidateText")}</p></section>
         </div></Show>
       </section>
     </section>

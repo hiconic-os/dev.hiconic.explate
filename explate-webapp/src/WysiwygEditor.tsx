@@ -16,7 +16,6 @@ const imagePlaceholder = "data:image/svg+xml," + encodeURIComponent('<svg xmlns=
 export function WysiwygEditor(props: {
   value: string; onChange: (value: string) => void; theme: "dark" | "light";
   diagnostics?: { from: number; to: number; message: string }[];
-  dialect?: "classic" | "modern";
   rootType?: string; modelTypes: ExplateType[]; functions: ExplateFunction[];
   resolveType?: (signature: string) => Promise<ExplateType>;
   onJump?: (path: string) => void; onFunctionJump?: (signature: string, name?: string, kind?: string) => void;
@@ -184,7 +183,7 @@ export function WysiwygEditor(props: {
     void linkParser.links(map.source).then(parsed => {
       if (!document.body || editableTextMap(document.body).source !== map.source) return;
       linkCache = { source: map.source, parsed,
-        links: linksIn(map.source, props.functions, {}, props.dialect ?? "classic", props.modelTypes, props.rootType, parsed) };
+        links: linksIn(map.source, props.functions, {}, "modern", props.modelTypes, props.rootType, parsed) };
       const byRole = new Map<SyntaxRole, Range[]>();
       for (const expression of parsed) for (const span of syntaxIndex(expression.expression)) {
         if (span.range.from < expression.from || span.range.to > expression.to) continue;
@@ -242,15 +241,13 @@ export function WysiwygEditor(props: {
     const to = textOffset(map, selection.anchorNode, selection.anchorOffset);
     if (to === undefined) { setCompletion(undefined); return; }
     let parsed;
-    if ((props.dialect ?? "classic") === "modern") {
-      const active = templateRanges(map.source.slice(0, to)).at(-1);
-      if (active && active.to === to && active.opening !== "%(") {
-        completionParser.cancel();
-        parsed = await completionParser.completion(map.source.slice(active.from, to), active.from);
-        if (request !== completionRequest) return;
-      }
+    const active = templateRanges(map.source.slice(0, to)).at(-1);
+    if (active && active.to === to && active.opening !== "%(") {
+      completionParser.cancel();
+      parsed = await completionParser.completion(map.source.slice(active.from, to), active.from);
+      if (request !== completionRequest) return;
     }
-    const result = await completionAt(map.source, to, props.rootType, props.modelTypes, props.functions, props.resolveType, {}, props.dialect ?? "classic", parsed);
+    const result = await completionAt(map.source, to, props.rootType, props.modelTypes, props.functions, props.resolveType, {}, "modern", parsed);
     if (request !== completionRequest) return;
     if (!result) { setCompletion(undefined); return; }
     const prefix = map.source.slice(result.from, to).toLowerCase();
@@ -308,7 +305,7 @@ export function WysiwygEditor(props: {
     const offset = position?.offset ?? fallback?.startOffset;
     if (!node || offset === undefined) { clearHoveredLink(); return; }
     const map = editableTextMap(document.body);
-    if ((props.dialect ?? "classic") === "modern" && linkCache?.source !== map.source) {
+    if (("modern") === "modern" && linkCache?.source !== map.source) {
       clearHoveredLink();
       if (pendingLinkSource !== map.source) {
         pendingLinkSource = map.source;
@@ -316,7 +313,7 @@ export function WysiwygEditor(props: {
         void linkParser.links(map.source).then(parsed => {
           if (pendingLinkSource !== map.source) return;
           linkCache = { source: map.source, parsed,
-            links: linksIn(map.source, props.functions, {}, props.dialect ?? "classic", props.modelTypes, props.rootType, parsed) };
+            links: linksIn(map.source, props.functions, {}, "modern", props.modelTypes, props.rootType, parsed) };
           hoverLink(event);
         });
       }

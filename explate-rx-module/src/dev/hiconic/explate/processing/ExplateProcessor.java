@@ -85,7 +85,6 @@ import dev.hiconic.template.api.Template;
 import dev.hiconic.template.api.MemberFunctionBinding;
 import dev.hiconic.template.api.MemberFunctionTypes;
 import dev.hiconic.template.model.core.MemberTypePattern;
-import dev.hiconic.template.api.TemplateSyntaxDialect;
 import dev.hiconic.template.api.OperatorForm;
 import dev.hiconic.template.api.StandardOperatorForms;
 import dev.hiconic.template.impl.parser.StandardExpressionFormSemantics;
@@ -324,7 +323,6 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         result.setDocumentPreviewAvailable(registry.documentProjection(definition.id()) != null);
         result.setExampleTemplate(definition.exampleTemplate());
         result.setVisualExampleTemplate(definition.visualExampleTemplate());
-        result.setSyntaxDialect(definition.templateFactory().syntaxDialect().name().toLowerCase(Locale.ROOT));
         result.setExampleInput(new JsonStreamMarshaller().encode(definition.exampleInput().get()));
         var defaults = definition.templateFactory().evaluationDefaults();
         result.setDefaultLocale(defaults.getLocale());
@@ -363,9 +361,9 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         result.setProperties(List.of());
         result.setEnumConstants(List.of());
 		var experts = definition.templateFactory().withRootType(definition.inputType()).registry();
-		result.setMemberFunctions(definition.templateFactory().syntaxDialect() == TemplateSyntaxDialect.MODERN ? experts.memberFunctions().stream()
+		result.setMemberFunctions(experts.memberFunctions().stream()
 				.filter(binding -> MemberFunctionTypes.bind(binding.definition().getReceiverType(), reflected) != null)
-				.map(binding -> memberFunction(binding, reflected)).toList() : List.of());
+				.map(binding -> memberFunction(binding, reflected)).toList());
 
         if (reflected instanceof EntityType<?> entity) {
             EntityTypeOracle typeOracle = oracle.findEntityTypeOracle(signature);
@@ -502,15 +500,15 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
     private ExplateFunctions functions(ServiceRequestContext context, GetExplateFunctions request) {
         ExplateUseCaseDefinition definition = requireCase(request.getUseCaseId());
         var experts = definition.templateFactory().withRootType(definition.inputType()).registry();
-        boolean modern = definition.templateFactory().syntaxDialect() == TemplateSyntaxDialect.MODERN;
         List<ExplateFunction> result = new ArrayList<>();
 
         for (EntityType<?> descriptor : experts.valueDescriptorTypes()) {
-			if (modern && (hiddenGlobalConversion(descriptor)
+			if (hiddenGlobalConversion(descriptor)
+					|| descriptor == dev.hiconic.template.model.core.vd.DiscardOutput.T
 					|| dev.hiconic.template.impl.StandardMemberFunctions.supersedesGlobal(descriptor)
 					|| descriptor == dev.hiconic.template.model.core.vd.Assign.T
-					|| descriptor == Bind.T)) continue;
-            if ((modern && descriptor == TernaryConditional.T) || (!modern && descriptor == If.T)) continue;
+					|| descriptor == Bind.T) continue;
+            if (descriptor == TernaryConditional.T) continue;
             result.add(function(descriptor, "function", definition));
         }
 
@@ -518,36 +516,32 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
             EntityType<?> descriptor = experts.valueDescriptorTypes().stream()
                     .filter(type -> type.getTypeSignature().equals(binding.definition().getDescriptorType()))
                     .findFirst().orElse(null);
-            if (descriptor != null && descriptor != If.T && (!modern || descriptor != TernaryConditional.T)
-                    && (!modern || !hiddenGlobalConversion(descriptor))
-                    && (!modern || !dev.hiconic.template.impl.StandardMemberFunctions.supersedesGlobal(descriptor))
-                    && (!modern || descriptor != dev.hiconic.template.model.core.vd.Assign.T)
-                    && (!modern || descriptor != Bind.T))
+            if (descriptor != null && descriptor != If.T && descriptor != TernaryConditional.T
+                    && !hiddenGlobalConversion(descriptor)
+                    && !dev.hiconic.template.impl.StandardMemberFunctions.supersedesGlobal(descriptor)
+                    && descriptor != dev.hiconic.template.model.core.vd.Assign.T
+                    && descriptor != Bind.T)
                 result.add(function(descriptor, "function", definition, binding.definition(), null));
         }
 
-        if (modern) for (var form : StandardExpressionFormSemantics.standardDefinitions()) {
+        for (var form : StandardExpressionFormSemantics.standardDefinitions()) {
             if (!form.getDescriptorType().equals(Bind.T.getTypeSignature())) continue;
             result.add(function(Bind.T, "declaration", definition, form, null));
         }
 
-        if (modern && experts.valueDescriptorTypes().contains(TernaryConditional.T))
+        if (experts.valueDescriptorTypes().contains(TernaryConditional.T))
             result.add(conditionalOperator(definition));
-		if (modern) for (var binding : experts.memberFunctions()) result.add(memberFunction(binding, null));
+		for (var binding : experts.memberFunctions()) result.add(memberFunction(binding, null));
 
         ModelOracle instructionOracle = definition.instructionCmdResolver().getModelOracle();
         java.util.List<DirectiveFormDefinition> directiveForms = new java.util.ArrayList<>(StandardDirectiveForms.definitions());
         directiveForms.addAll(experts.directiveForms());
         for (DirectiveFormDefinition form : directiveForms) {
             if (form.getDescriptorType() == null) continue;
-            boolean modernDialect = definition.templateFactory().syntaxDialect() == TemplateSyntaxDialect.MODERN;
-            if (modernDialect && (form.getName().equals("var") || form.getName().equals("for-each"))) continue;
-            if (!modernDialect && (form.getName().equals("let") || form.getName().equals("const") || form.getName().equals("foreach"))) continue;
             var reflected = instructionOracle.findGmType(form.getDescriptorType());
             if (reflected == null) continue;
             EntityType<?> type = com.braintribe.model.generic.GMF.getTypeReflection().getType(form.getDescriptorType());
-            if (experts.findEvaluator(type) != null
-                    && (definition.templateFactory().syntaxDialect() != TemplateSyntaxDialect.MODERN || isTemplateInstruction(type)))
+            if (experts.findEvaluator(type) != null && isTemplateInstruction(type))
                 result.add(function(type, "instruction", definition, null, form));
         }
         // Prefer the registered form over a second catalog entry for the same modeled instruction.
@@ -611,7 +605,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         if (kind.equals("instruction")) {
             String signature = switch (name) {
                 case "var" -> "<name>, <type>, value: <expression>";
-                case "forEachEntry" -> "<map>, key: <name>, value: <name>";
+                case "forEachEntry" -> "const <key>, const <value> of <map>";
 				case "foreach", "forEach" -> "const <item> of <collection>";
                 case "declareInstruction" -> "<name>, {<parameter> <type>}";
                 case "renderTemplate" -> "<templateName>, <input>";
@@ -641,9 +635,8 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
                 : kind.equals("function") ? expressionForms.get(type.getTypeSignature()) : null;
         DirectiveFormDefinition directiveForm = overrideDirectiveForm != null ? overrideDirectiveForm : kind.equals("instruction")
                 ? directiveForms.get(type.getTypeSignature()) : null;
-        boolean modern = definition.templateFactory().syntaxDialect() == TemplateSyntaxDialect.MODERN;
         String name = form != null ? form.getName() : directiveForm != null ? directiveForm.getName()
-                : type == TernaryConditional.T || type == If.T ? "if" : type == Each.T ? "for-each" : type == MapValue.T ? "map"
+                : type == TernaryConditional.T || type == If.T ? "if" : type == Each.T ? "foreach" : type == MapValue.T ? "map"
                 : type == EmitValue.T ? "emit"
                 : type == WhileValue.T ? "while" : type == RepeatValue.T ? "repeat"
                 : type == SwitchValue.T ? "switch"
@@ -652,21 +645,19 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
                 : type == AddToSet.T ? "add-to-set" : type == PutValue.T ? "put"
                 : type == RemoveValue.T ? "remove" : type == RemoveAtValue.T ? "remove-at"
                 : type == ExpressionBlock.T ? "block" : type == Bind.T ? "let"
-                : type == Assign.T ? "set" : modern
-                        ? dev.hiconic.template.impl.parser.TemplateTypeNameResolver.toLowerCamelCase(type.getShortName())
-                        : kebab(type.getShortName());
-        if (modern && kind.equals("function") && type == If.T) name = "if";
-        if (modern) name = type == Each.T || type == dev.hiconic.template.model.core.instr.ForEach.T ? "foreach" : camel(name);
+                : type == Assign.T ? "set" : dev.hiconic.template.impl.parser.TemplateTypeNameResolver.toLowerCamelCase(type.getShortName());
+        if (kind.equals("function") && type == If.T) name = "if";
+        name = type == Each.T || type == dev.hiconic.template.model.core.instr.ForEach.T ? "foreach" : camel(name);
         result.setName(name);
         String catalogName = name;
         result.setKind(kind);
-        result.setOperatorSymbol(CoreSyntaxGraphs.operatorSymbol(kind, name, modern));
+        result.setOperatorSymbol(CoreSyntaxGraphs.operatorSymbol(kind, name));
         result.setCategory(functionCategory(type, kind));
         result.setCategories(functionCategories(kind, result.getCategory(), name, result.getOperatorSymbol()));
         result.setAliases(overrideForm != null || overrideDirectiveForm != null || type == If.T ? java.util.List.of()
                 : java.util.Arrays.stream(type.getJavaType().getAnnotationsByType(Alias.class))
                         .map(Alias::value).filter(alias -> !alias.equals(catalogName))
-                        .filter(alias -> !modern || !alias.matches("[a-z][a-z0-9]*(?:-[a-z0-9]+)+"))
+                        .filter(alias -> !alias.matches("[a-z][a-z0-9]*(?:-[a-z0-9]+)+"))
                         .toList());
         result.setEscapeSymbol(kind.equals("instruction") ? "%" : "$");
         result.setTypeSignature(type.getTypeSignature());
@@ -700,9 +691,8 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
             result.setGuide(help.explanation());
         }
         result.setExampleTemplate(help != null && help.exampleTemplate() != null
-                ? help.exampleTemplate() : modern ? CoreFunctionExamples.modernExample(kind, name)
-                        : CoreFunctionExamples.example(kind, name));
-        if (modern && kind.equals("function") && type == If.T && help == null)
+                ? help.exampleTemplate() : CoreFunctionExamples.modernExample(kind, name));
+        if (kind.equals("function") && type == If.T && help == null)
             result.setExampleTemplate("%{ if (8 > 5) { emit(\"above\"); } else { emit(\"below\"); } }");
         ModelOracle model = instructionCmdResolver.getModelOracle();
         if (model.findGmType(type.getTypeSignature()) != null) {
@@ -721,26 +711,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         String arguments = positional == null ? "" : java.util.Arrays.stream(positional.value())
                 .map(argument -> " <" + argument + ">").collect(Collectors.joining());
         boolean block = BlockInstructionNode.T.isAssignableFrom(type);
-        String classicSyntax = type == ExpressionBlock.T ? "${((expression) (expression))}"
-                : type == Bind.T ? "${((let name value) name)}"
-                : type == Each.T ? "${(for-each collection element expression)}"
-                : type == MapValue.T ? "${(map collection element expression)}"
-                : type == EmitValue.T ? "${(emit expression)}"
-                : type == WhileValue.T ? "${(while condition expression)}"
-                : type == RepeatValue.T ? "${(repeat count expression [index: name])}"
-                : type == SwitchValue.T ? "${(switch value (case match expression) (default expression))}"
-                : type == LoopBreak.T ? "${((let n 0) (repeat count ((set n (+ n 1)) (if condition (break) n))) n)}"
-                : type == LoopContinue.T ? "${((let n 0) (repeat count ((set n (+ n 1)) (if condition (continue) n))) n)}"
-                : type == AppendValue.T ? "${(append target value)}"
-                : type == InsertValue.T ? "${(insert target index value)}"
-                : type == AddToSet.T ? "${(add-to-set target value)}"
-                : type == PutValue.T ? "${(put target key value)}"
-                : type == RemoveValue.T ? "${(remove target value)}"
-                : type == RemoveAtValue.T ? "${(remove-at target index)}"
-                : kind.equals("instruction")
-                ? "%(" + name + arguments + ")" + (block ? "…%(end)" : "")
-                : "${(" + name + arguments + ")}";
-        result.setExampleSyntax(modern ? modernSyntax(kind, name, arguments, block) : classicSyntax);
+        result.setExampleSyntax(modernSyntax(kind, name, arguments, block));
         var callArgumentNames = kind.equals("declaration") ? java.util.List.<String>of() : type.getProperties().stream()
                 .filter(property -> property.getDeclaringType() == type || positionalNames.contains(property.getName())
                         || (CollectionEdit.T.isAssignableFrom(type) && property.getDeclaringType() == CollectionEdit.T
@@ -761,10 +732,10 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         boolean hasArguments = !result.getPositionalArguments().isEmpty() || !callArgumentNames.isEmpty();
         var configuredSyntax = help == null ? null : help.syntaxGraph();
         if (configuredSyntax == null)
-            configuredSyntax = CoreSyntaxGraphs.configured(kind, name, modern);
+            configuredSyntax = CoreSyntaxGraphs.configured(kind, name);
         result.setSyntaxGraphOrigin(configuredSyntax == null ? "shared" : "configured");
         result.setSyntaxGraph(configuredSyntax != null ? configuredSyntax
-                : CoreSyntaxGraphs.regularCall(kind, name, modern, hasArguments, block));
+                : CoreSyntaxGraphs.regularCall(kind, name, hasArguments, block));
         result.setArgumentGraph(CoreSyntaxGraphs.arguments(result.getPositionalArguments(), callArgumentNames));
         return result;
     }
@@ -815,13 +786,6 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         return categories;
     }
 
-    private TemplateSyntaxDialect syntaxDialect(String value, ExplateUseCaseDefinition definition) {
-        if (value == null || value.isBlank()) return definition.templateFactory().syntaxDialect();
-        if ("classic".equals(value)) return TemplateSyntaxDialect.CLASSIC;
-        if ("modern".equals(value)) return TemplateSyntaxDialect.MODERN;
-        throw invalid("Unknown template syntax dialect: " + value);
-    }
-
     @SuppressWarnings({"rawtypes", "unchecked"})
     private Boolean validate(ServiceRequestContext context, ValidateExplateHtml request) {
         ExplateUseCaseDefinition definition = requireCase(request.getUseCaseId());
@@ -829,7 +793,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         if (source == null || source.length() > MAX_SOURCE_LENGTH)
             throw invalid("HTML template source must be present and at most " + MAX_SOURCE_LENGTH + " characters");
         try {
-            Maybe<Template<Object>> parsed = (Maybe) definition.templateFactory().syntaxDialect(syntaxDialect(request.getSyntaxDialect(), definition)).withRootType(definition.inputType())
+            Maybe<Template<Object>> parsed = (Maybe) definition.templateFactory().withRootType(definition.inputType())
                     .parseHtml(source);
             if (parsed.isUnsatisfied())
                 throw new UnsatisfiedMaybeTunneling(parseFailure(parsed.whyUnsatisfied()).asMaybe());
@@ -853,7 +817,7 @@ public final class ExplateProcessor extends AbstractDispatchingServiceProcessor<
         if (source == null || source.length() > MAX_SOURCE_LENGTH)
             throw invalid("HTML template source must be present and at most " + MAX_SOURCE_LENGTH + " characters");
         try {
-            Maybe<Template<Object>> parsed = (Maybe) definition.templateFactory().syntaxDialect(syntaxDialect(request.getSyntaxDialect(), definition)).withRootType(definition.inputType())
+            Maybe<Template<Object>> parsed = (Maybe) definition.templateFactory().withRootType(definition.inputType())
                     .parseHtml(source);
             if (parsed.isUnsatisfied())
                 throw new UnsatisfiedMaybeTunneling(parseFailure(parsed.whyUnsatisfied()).asMaybe());

@@ -34,7 +34,6 @@ import dev.hiconic.explate.model.ExplateLocalizedText;
 import dev.hiconic.template.api.TemplateFactories;
 import dev.hiconic.template.api.MemberFunctionTypes;
 import dev.hiconic.template.model.core.MemberFunctionDefinition;
-import dev.hiconic.template.api.TemplateSyntaxDialect;
 import dev.hiconic.template.api.TemplateDefaults;
 import dev.hiconic.template.model.core.TemplateNode;
 import dev.hiconic.template.model.meta.PlateScriptDefinition;
@@ -51,13 +50,11 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
         CmdResolver expertCmd = CmdResolverImpl.create(new BasicModelOracle(combinedExpertModel())).done();
         var modernFactory = TemplateFactories.html()
                 .inputCmdResolver(inputCmd)
-                .expertCmdResolver(expertCmd)
-                .syntaxDialect(TemplateSyntaxDialect.MODERN);
+                .expertCmdResolver(expertCmd);
 
         CmdResolver travelCmd = CmdResolverImpl.create(new BasicModelOracle(TravelItinerary.T.getModel().getMetaModel())).done();
         var travelFactory = TemplateFactories.html().inputCmdResolver(travelCmd).expertCmdResolver(expertCmd)
-                .defaults(TemplateDefaults.builder().locale(Locale.GERMANY).zone(ZoneId.of("Europe/Berlin")).build())
-                .syntaxDialect(TemplateSyntaxDialect.MODERN);
+                .defaults(TemplateDefaults.builder().locale(Locale.GERMANY).zone(ZoneId.of("Europe/Berlin")).build());
         explate.registry().register(new ExplateUseCaseDefinition(
                 "travel-itinerary", "Travel itinerary", "Explore local and zoned dates, times and date-times in a real itinerary.",
                 "calendar", TravelItinerary.T, "html", travelFactory, travelCmd, expertCmd,
@@ -91,9 +88,15 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                     <li>${line.quantity} × ${line.product}</li>
                     <li>%(end)</li>
                   </ul>
+                  <h2>Map entries</h2>
+                  <ul>
+                    <li>%(foreach (const product, const price of input.prices))</li>
+                    <li>${product}: ${price}</li>
+                    <li>%(end)</li>
+                  </ul>
                 </article>
                 """.strip(),
-                functionHelp("input.customer.firstName", "input.lines", true), translations("sample-order")));
+                functionHelp("input.customer.firstName", "input.lines"), translations("sample-order")));
         explate.registry().register(new ExplateUseCaseDefinition(
                 "modern-language", "PlateScript introduction", "Try expressions, operators, local variables, conditions, and both kinds of loops with one order.",
                 "code", Order.T, "html", modernFactory, inputCmd, expertCmd,
@@ -116,6 +119,14 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                       emit(" ");
                     }
                   }</p>
+                  <p>%{
+                    foreach (const product, const price of input.prices) {
+                      emit(product);
+                      emit(": ");
+                      emit(price);
+                      emit(" ");
+                    }
+                  }</p>
                   <h2>Template loop</h2>
                   <ul>
                     <li>%(foreach (const line of input.lines))</li>
@@ -124,7 +135,7 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                   </ul>
                 </article>
                 """.strip(),
-                functionHelp("input.customer.firstName", "input.lines", true), translations("modern-language")));
+                functionHelp("input.customer.firstName", "input.lines"), translations("modern-language")));
         explate.registry().register(new ExplateUseCaseDefinition(
                 "visual-order", "Visual order", "Edit a table and a list visually, then repeat their rows and items from the order model.",
                 "layout", Order.T, "html", modernFactory, inputCmd, expertCmd,
@@ -139,7 +150,7 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                   </ul>
                 </article>
                 """.strip(),
-                functionHelp("input.customer.firstName", "input.lines", true), translations("visual-order"),
+                functionHelp("input.customer.firstName", "input.lines"), translations("visual-order"),
                 """
                 <article>
                   <h1>Order ${input.number}</h1>
@@ -170,7 +181,7 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                   <p>${input.address.street}<br>${input.address.city}</p>
                 </article>
                 """.strip(),
-                functionHelp("input.firstName", null, true), translations("customer-letter")));
+                functionHelp("input.firstName", null), translations("customer-letter")));
         explate.registry().register(new ExplateUseCaseDefinition(
                 "line-label", "Line label", "Explore a line item independently of the order.",
                 "tag", OrderLine.T, "html", modernFactory, inputCmd, expertCmd,
@@ -182,7 +193,7 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
                   <p>Unit price: ${input.unitPrice}</p>
                 </article>
                 """.strip(),
-                functionHelp("input.product", null, true), translations("line-label")));
+                functionHelp("input.product", null), translations("line-label")));
     }
 
     private List<ExplateLocalizedText> translations(String id) {
@@ -253,21 +264,16 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
     }
 
     private Map<String, ExplateFunctionHelp> functionHelp(String namePath, String linesPath) {
-        return functionHelp(namePath, linesPath, false);
-    }
-
-    private Map<String, ExplateFunctionHelp> functionHelp(String namePath, String linesPath, boolean modern) {
         Map<String, ExplateFunctionHelp> help = new HashMap<>();
         help.put(Greeting.T.getTypeSignature(), new ExplateFunctionHelp(
                 "The demo module supplies this evaluator. It converts the given text into a greeting; it does not change the input.",
-                "<p>Hello from the example:</p>\n<p>" + (modern ? "${greeting(" + namePath + ")}" : "${(greeting " + namePath + ")}") + "</p>"));
+                "<p>Hello from the example:</p>\n<p>${greeting(" + namePath + ")}</p>"));
         help.put(dev.hiconic.template.model.core.instr.ForEach.T.getTypeSignature(), new ExplateFunctionHelp(
                 "The iterable is evaluated once. Its elements are bound to the named variable inside the block. The variable is not available after end.",
-                linesPath == null ? null : "<ul>\n  <li>" + (modern ? "%(foreach (const line of " + linesPath + "))" : "%(for-each " + linesPath + " line)") + "</li>\n  <li>${line.product}</li>\n  <li>%(end)</li>\n</ul>"));
+                linesPath == null ? null : "<ul>\n  <li>%(foreach (const line of " + linesPath + "))</li>\n  <li>${line.product}</li>\n  <li>%(end)</li>\n</ul>"));
         help.put(dev.hiconic.template.model.core.vd.Add.T.getTypeSignature(), new ExplateFunctionHelp(
                 "Arithmetic addition returns a value. It does not mutate a collection.",
-                modern ? "<p>Two plus three: ${2 + 3}</p>\n<p>Ten plus five: ${10 + 5}</p>"
-                        : "<p>Two plus three: ${(add 2 3)}</p>\n<p>Ten plus five: ${(add 10 5)}</p>"));
+                "<p>Two plus three: ${2 + 3}</p>\n<p>Ten plus five: ${10 + 5}</p>"));
         help.put(dev.hiconic.template.model.core.instr.Add.T.getTypeSignature(), new ExplateFunctionHelp(
                 "Collection mutation inserts a value into the target collection. This instruction does not render text directly.", null));
         return help;
@@ -331,6 +337,7 @@ public class ExplateDemoRxModuleSpace implements RxModuleContract {
         order.setStatus(OrderStatus.CONFIRMED);
         order.setCustomer(customer);
         order.setLines(List.of(first, second));
+        order.setPrices(Map.of("Notebook", new BigDecimal("8.50"), "Pen", new BigDecimal("2.00")));
         order.setTotal(new BigDecimal("23.00"));
         byte[] logo = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"48\" height=\"48\"><rect width=\"48\" height=\"48\" rx=\"10\" fill=\"#2d8ab8\"/><text x=\"24\" y=\"32\" text-anchor=\"middle\" font-size=\"23\" fill=\"white\">E</text></svg>".getBytes(StandardCharsets.UTF_8);
         Resource resource = Resource.createTransient(() -> new ByteArrayInputStream(logo));

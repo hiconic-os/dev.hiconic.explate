@@ -1,4 +1,5 @@
 import { parseExpression, type Expression, type PlateReason, type SyntaxSpan } from "./index.js";
+import { withoutForeachPromote } from "./foreachSyntax.js";
 
 /** An incomplete editor tree is useful for navigation, but must never be evaluated as finished code. */
 export type EditorExpression = { expression?: Expression; reasons: PlateReason[]; cursor: number; synthetic: boolean;
@@ -12,9 +13,10 @@ export function parseEditorInstruction(source: string, offset = 0): { expression
   if (!name) return {};
   const nameRange = { from: offset + start, to: offset + start + name.length };
   const code = source.trimEnd();
+  const expression = name === "foreach" ? withoutForeachPromote(code) ?? code : code;
   const control = /^(?:foreach|if|while|repeat|switch)$/.test(name);
-  const candidate = control && code.includes("(")
-    ? `${code}${code.endsWith(")") ? "" : ")"} {}` : code.trim() === name ? `${code}()` : code;
+  const candidate = control && expression.includes("(")
+    ? `${expression}${expression.endsWith(")") ? "" : ")"} {}` : expression.trim() === name ? `${expression}()` : expression;
   const complete = parseExpression(candidate, offset);
   return { expression: complete.value ?? parseEditorExpression(candidate, offset).expression, nameRange };
 }
@@ -115,7 +117,8 @@ export function expressionChildren(node: Expression): Expression[] {
     case "forEach": return [node.source, node.body];
     case "while": return [node.test, node.body];
     case "repeat": return [node.count, node.body];
-    case "switch": return [node.selector, ...node.choices.flatMap(choice => [...(choice.value ? [choice.value] : []), choice.body])];
+    case "switch": return [node.selector, ...node.choices.flatMap(choice => [
+      ...(choice.value ? [choice.value] : []), ...(choice.when ? [choice.when] : []), choice.body])];
     case "array": case "typedCollection": return node.elements;
     case "unary": return [node.operand];
     case "binary": return [node.left, node.right];

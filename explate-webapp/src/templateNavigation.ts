@@ -1,5 +1,5 @@
 import type { ExplateEnumConstant, ExplateFunction, ExplateProperty, ExplateType } from "@dev.hiconic/explate_explate-api-model";
-import { functionReferences, modernName, templateRanges, unquoted } from "./templateSyntax";
+import { modernName, templateRanges, unquoted } from "./templateSyntax";
 import { linksFromParsedModern, parsedModernCompletion, parsedModernLinks } from "./modernEditorAnalysis";
 import type { ParsedRange } from "./editorParserClient";
 import { parseEditorInstruction, type Expression } from "@dev.hiconic/platescript";
@@ -46,8 +46,6 @@ function enumTypeAt(code: string, from: number, prefix: string, types: ExplateTy
   return candidates.length === 1 ? candidates[0] : undefined;
 }
 
-type ExpressionFrame = { start: number; bindings: Map<string, string> };
-
 type Term = { text: string; from: number; to: number };
 
 function formTerms(code: string, from: number, to: number): Term[] {
@@ -85,50 +83,6 @@ function directiveTerms(code: string): Term[] {
   return terms;
 }
 
-function expressionBindings(code: string, base: Map<string, string>, functions: ExplateFunction[]): Map<string, string> {
-  const frames: ExpressionFrame[] = [];
-  const forms = new Map(functions.filter(item => item.kind === "function")
-    .flatMap(item => [item.name, ...list(item.aliases)].map(name => [name, item] as const)));
-  const visible = () => new Map([...base, ...frames.flatMap(frame => [...frame.bindings])]);
-  const formAt = (frame: ExpressionFrame, end: number) => {
-    const terms = formTerms(code, frame.start + 1, end);
-    return { terms, definition: terms.length ? forms.get(terms[0].text) : undefined };
-  };
-  const refreshBodyBinding = (frame: ExpressionFrame, end: number) => {
-    const { terms, definition } = formAt(frame, end);
-    if (definition?.bindingLifetime !== "body" || definition.bindingNameArgument == null ||
-        definition.bindingSourceArgument == null || definition.bindingBodyArgument == null) return;
-    const name = terms[definition.bindingNameArgument + 1];
-    const source = terms[definition.bindingSourceArgument + 1];
-    if (!name || !source || end <= name.to || frame.bindings.has(name.text)) return;
-    if (!/^[A-Za-z_]\w*$/.test(name.text) || !/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/.test(source.text)) return;
-    const path = canonicalPath(source.text, visible());
-    if (path) frame.bindings.set(name.text, path);
-  };
-  for (let cursor = 0; cursor < code.length; cursor++) {
-    if (code[cursor] === "(") {
-      frames.push({ start: cursor, bindings: new Map() });
-    } else if (code[cursor] === ")" && frames.length) {
-      for (const frame of frames) refreshBodyBinding(frame, cursor);
-      const completed = frames.pop()!;
-      const { terms, definition } = formAt(completed, cursor);
-      const parent = frames.at(-1);
-      if (!parent || definition?.bindingLifetime !== "remainder" ||
-          definition.bindingNameArgument == null || definition.bindingSourceArgument == null) continue;
-      const parentStart = code.slice(parent.start + 1).trimStart();
-      const parentForm = formAt(parent, cursor);
-      if (!parentStart.startsWith("(") && !parentForm.definition?.allowsDeclarations) continue;
-      const name = terms[definition.bindingNameArgument + 1]?.text;
-      const source = terms[definition.bindingSourceArgument + 1]?.text;
-      if (!name || !source || !/^[A-Za-z_]\w*$/.test(name)) continue;
-      const path = canonicalPath(source, visible());
-      if (path) parent.bindings.set(name, path);
-    }
-  }
-  for (const frame of frames) refreshBodyBinding(frame, code.length);
-  return visible();
-}
-
 function expressionPath(expression: Expression, bindings: Map<string, string>): string | undefined {
   if (expression.kind === "name") return bindings.get(expression.name);
   if (expression.kind === "property") {
@@ -139,14 +93,14 @@ function expressionPath(expression: Expression, bindings: Map<string, string>): 
 }
 
 export function bindingsAt(source: string, position: number, functions: ExplateFunction[],
-    external: Record<string, string> = {}, dialect: "classic" | "modern" = "classic"): Map<string, string> {
+    external: Record<string, string> = {}, dialect: "modern" = "modern"): Map<string, string> {
   const scopes: Map<string, string>[] = [new Map([["input", "input"], ...Object.entries(external)])];
   const ranges = templateRanges(source.slice(0, position));
   for (const range of ranges) {
     if (range.opening !== "%(" || range.to >= position) continue;
     const code = unquoted(source.slice(range.from, range.to)).trim();
     const parsed = dialect === "modern" ? parseEditorInstruction(code).expression : undefined;
-    if (parsed?.kind === "call" && parsed.name === "end" || dialect === "classic" && /^end\b/.test(code)) {
+    if (parsed?.kind === "call" && parsed.name === "end") {
       if (scopes.length > 1) scopes.pop();
       continue;
     }
@@ -160,7 +114,7 @@ export function bindingsAt(source: string, position: number, functions: ExplateF
     const terms = directiveTerms(code);
     const form = functions.find(item => item.kind === "instruction" &&
       [item.name, modernName(item.name), ...list(item.aliases)].includes(terms[0]?.text));
-    if (!form?.blockStart) continue;
+    if (!form?.blockStart && parsed?.kind !== "forEach") continue;
     const outer = (name: string) => {
       for (let index = scopes.length - 1; index >= 0; index--) {
         const path = scopes[index].get(name);
@@ -174,15 +128,16 @@ export function bindingsAt(source: string, position: number, functions: ExplateF
       : (form.bindingSourceArgument == null ? undefined : terms[form.bindingSourceArgument + 1]?.text);
     const [root, ...parts] = sourcePath?.split(".") ?? [];
     const base = parsed?.kind === "forEach" ? root : root ? outer(root) : undefined;
-    scopes.push(new Map(name && base && /^[A-Za-z_]\w*$/.test(name)
-      ? [[name, [base, ...parts].join(".")]] : []));
+    const bindingPath = base ? [base, ...parts].join(".") : undefined;
+    if (parsed?.kind === "forEach" && parsed.valueName && bindingPath) {
+      scopes.push(new Map([[parsed.name, `@map-key:${bindingPath}`],
+        [parsed.valueName, `@map-value:${bindingPath}`]]));
+    } else {
+      scopes.push(new Map(name && bindingPath && /^[A-Za-z_]\w*$/.test(name)
+        ? [[name, bindingPath]] : []));
+    }
   }
   const bindings = new Map(scopes.flatMap(scope => [...scope]));
-  const active = ranges.at(-1);
-  if (active && active.to === position) {
-    const code = unquoted(source.slice(active.from, position));
-    return dialect === "modern" ? bindings : expressionBindings(code, bindings, functions);
-  }
   return bindings;
 }
 
@@ -192,40 +147,17 @@ export function canonicalPath(path: string, bindings: Map<string, string>): stri
   return base ? [base, ...parts].join(".") : undefined;
 }
 
-export function linksIn(source: string, functions: ExplateFunction[], external: Record<string, string> = {}, dialect: "classic" | "modern" = "classic", types: ExplateType[] = [], rootType?: string, preParsed?: ParsedRange[]): TemplateLink[] {
-  if (preParsed && dialect === "modern")
+export function linksIn(source: string, functions: ExplateFunction[], external: Record<string, string> = {}, dialect: "modern" = "modern", types: ExplateType[] = [], rootType?: string, preParsed?: ParsedRange[]): TemplateLink[] {
+  if (preParsed)
     return linksFromParsedModern(source, preParsed, types, functions, rootType,
       position => bindingsAt(source, position, functions, external, dialect));
-  if (dialect === "modern") return parsedModernLinks(source, types, functions, rootType,
+  return parsedModernLinks(source, types, functions, rootType,
     position => bindingsAt(source, position, functions, external, dialect)).links;
-  const ranges = templateRanges(source);
-  const references = functionReferences(source, functions, dialect);
-  const links: TemplateLink[] = references.map(item => ({ ...item }));
-  for (const range of ranges) {
-    const code = unquoted(source.slice(range.from, range.to));
-    for (const match of code.matchAll(/\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\b/g)) {
-      const offset = match.index ?? 0;
-      if (code[offset - 1] === ".") continue;
-      const wordFrom = range.from + offset;
-      const bindings = bindingsAt(source, wordFrom, functions, external, dialect);
-      if (references.some(item => wordFrom >= item.from && wordFrom < item.to)) continue;
-      if (!canonicalPath(match[0], bindings)) continue;
-      let segmentFrom = wordFrom;
-      const parts = match[0].split(".");
-      for (let index = 0; index < parts.length; index++) {
-        const segment = parts[index];
-        links.push({ from: segmentFrom, to: segmentFrom + segment.length,
-          path: canonicalPath(parts.slice(0, index + 1).join("."), bindings) });
-        segmentFrom += segment.length + 1;
-      }
-    }
-  }
-  return links;
 }
 
 export async function completionAt(source: string, position: number, rootType: string | undefined,
     modelTypes: ExplateType[], functions: ExplateFunction[], resolveType?: (signature: string) => Promise<ExplateType>,
-    external: Record<string, string> = {}, dialect: "classic" | "modern" = "classic", parsedExpression?: Expression): Promise<TemplateCompletion | undefined> {
+    external: Record<string, string> = {}, dialect: "modern" = "modern", parsedExpression?: Expression): Promise<TemplateCompletion | undefined> {
   if (dialect === "modern") {
     const parsed = await parsedModernCompletion(source, position, rootType, modelTypes, functions, resolveType,
       at => bindingsAt(source, at, functions, external, dialect), parsedExpression);

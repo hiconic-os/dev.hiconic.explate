@@ -90,14 +90,14 @@ export class ArchiveCaseSource implements ExplateCaseSource {
   async functions(id: string): Promise<ExplateFunctions> {
     return (await this.envelope(id)).functions;
   }
-  async html(id: string, source: string, dialect: "classic" | "modern"): Promise<ExplateHtmlResult> {
-    const result = await evaluateInBrowser(source, this.requireCase(id), [...this.types.get(id)!.values()], false, dialect,
+  async html(id: string, source: string): Promise<ExplateHtmlResult> {
+    const result = await evaluateInBrowser(source, this.requireCase(id), [...this.types.get(id)!.values()], false,
       Array.from((await this.functions(id)).functions ?? []), await this.envelope(id), this);
     if (result.reason) throw new ExplateRequestError(result.reason, result.diagnostics);
     return { generatedHtml: result.html ?? "" } as ExplateHtmlResult;
   }
-  async validate(id: string, source: string, dialect: "classic" | "modern"): Promise<boolean> {
-    const result = await evaluateInBrowser(source, this.requireCase(id), [...this.types.get(id)!.values()], true, dialect);
+  async validate(id: string, source: string): Promise<boolean> {
+    const result = await evaluateInBrowser(source, this.requireCase(id), [...this.types.get(id)!.values()], true);
     if (result.reason) throw new ExplateRequestError(result.reason, result.diagnostics);
     return true;
   }

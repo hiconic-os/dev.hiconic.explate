@@ -45,12 +45,12 @@ test("highlighted PlateScript strings do not acquire keyword or operator colors"
 });
 
 const functions = [
-  { name: "foreach", aliases: ["for-each"], kind: "instruction", typeSignature: "instruction.ForEach", blockStart: true,
+  { name: "foreach", kind: "instruction", typeSignature: "instruction.ForEach", blockStart: true,
     bindingNameArgument: 1, bindingSourceArgument: 0, bindingLifetime: "block" },
   { name: "if", kind: "instruction", typeSignature: "instruction.If", blockStart: true },
   { name: "let", kind: "instruction", typeSignature: "instruction.Var", blockStart: false },
   { name: "const", kind: "instruction", typeSignature: "instruction.Var", blockStart: false },
-  { name: "foreach", aliases: ["for-each"], kind: "function", typeSignature: "function.Each", opensScope: true,
+  { name: "foreach", kind: "function", typeSignature: "function.Each", opensScope: true,
     bindingNameArgument: 1, bindingSourceArgument: 0, bindingBodyArgument: 2, bindingLifetime: "body" },
   { name: "map", kind: "function", typeSignature: "function.Map", opensScope: true,
     bindingNameArgument: 1, bindingSourceArgument: 0, bindingBodyArgument: 2, bindingLifetime: "body" },
@@ -60,7 +60,7 @@ const functions = [
   { name: "format-number", kind: "function", typeSignature: "function.FormatNumber" },
   { name: "add", kind: "function", typeSignature: "function.Add", aliases: ["+"] },
   { name: "le", kind: "function", typeSignature: "function.Le", aliases: ["<="] },
-  { name: "ne", kind: "function", typeSignature: "function.Ne", aliases: ["/="] }
+  { name: "ne", kind: "function", typeSignature: "function.Ne", aliases: ["!="] }
 ];
 
 function links(source) {
@@ -73,11 +73,12 @@ test("references distinguish two forms backed by one model type", () => {
   assert.deepEqual(functionReferences(source, functions, "modern").map(item => item.functionName), ["let", "const"]);
 });
 
-test("modern syntax links function calls without changing classic syntax", () => {
+test("PlateScript links nested function calls and pipeline stages", () => {
   const source = '${add(2, add(input.quantity, 3)) | formatNumber(pattern: "#,##0")}';
   assert.deepEqual(functionReferences(source, functions, "modern").map(item => source.slice(item.from, item.to)),
     ["add", "add", "formatNumber"]);
-  assert.deepEqual(functionReferences(source, functions).map(item => source.slice(item.from, item.to)), []);
+  assert.deepEqual(functionReferences(source, functions).map(item => source.slice(item.from, item.to)),
+    ["add", "add", "formatNumber"]);
 });
 
 test("modern silent blocks remain one editor range with nested braces", () => {
@@ -154,6 +155,29 @@ test("parsed template instruction links its own model and nested input path", ()
   assert.equal(links.find(item => item.from === source.indexOf("lines"))?.path, "input.lines");
 });
 
+test("map instruction retains both typed bindings in following template segments", async () => {
+  const source = '%(foreach (const key, const value of input.prices))${value.for';
+  const types = [
+    { signature: "Order", properties: [{ name: "prices", typeSignature: "map<string,Money>" }] },
+    { signature: "Money", memberFunctions: [{ name: "format", typeSignature: "member.MoneyFormat", resultType: "string" }] }
+  ];
+  const bindings = navigation.bindingsAt(source, source.indexOf('${value'), functions, {}, "modern");
+  assert.equal(bindings.get("key"), "@map-key:input.prices");
+  assert.equal(bindings.get("value"), "@map-value:input.prices");
+  const completion = await navigation.completionAt(source, source.length, "Order", types, functions, undefined, {}, "modern");
+  assert.equal(completion?.options.find(item => item.label === "format()")?.type, "member");
+});
+
+test("language map loop completes members on its value binding", async () => {
+  const source = '%{ foreach (const key, const value of input.prices) { emit(value.for';
+  const types = [
+    { signature: "Order", properties: [{ name: "prices", typeSignature: "map<string,Money>" }] },
+    { signature: "Money", memberFunctions: [{ name: "format", typeSignature: "member.MoneyFormat", resultType: "string" }] }
+  ];
+  const completion = await navigation.completionAt(source, source.length, "Order", types, functions, undefined, {}, "modern");
+  assert.equal(completion?.options.find(item => item.label === "format()")?.type, "member");
+});
+
 test("member functions stay out of global completion", async () => {
   const source = '${fo';
   const completion = await navigation.completionAt(source, source.length, "Order", [], [
@@ -165,22 +189,22 @@ test("member functions stay out of global completion", async () => {
 });
 
 test("links nested functions and block instructions at their exact source positions", () => {
-  const source = '%(for-each input.lines line)\n${(format-number (add line.quantity 1) "#,##0.00")}\n%(if line.active)';
+  const source = '%(foreach (const line of input.lines))\n${formatNumber(add(line.quantity, 1), "#,##0.00")}\n%(if(line.active))';
   assert.deepEqual(links(source), [
-    ["for-each", "instruction.ForEach"],
-    ["format-number", "function.FormatNumber"],
+    ["foreach", "instruction.ForEach"],
+    ["formatNumber", "function.FormatNumber"],
     ["add", "function.Add"],
     ["if", "instruction.If"]
   ]);
 });
 
 test("ignores quoted text, comments, escaped markers and ordinary HTML", () => {
-  const source = '\\%(if input.active) #{%(for-each input.lines line)} <p>(add)</p> ${"(add)"} ${ (add 1 2) }';
+  const source = '\\%(if (input.active)) #{%(foreach (const line of input.lines))} <p>add(1, 2)</p> ${"add(1, 2)"} ${add(1, 2)}';
   assert.deepEqual(links(source), [["add", "function.Add"]]);
 });
 
 test("keeps nested braces and parentheses inside their enclosing markers", () => {
-  const source = '${(add {value: (add 1 2)} 3)} %(if [(add 4 5)])';
+  const source = '${add(Value{value: add(1, 2)}, 3)} %(if (add(4, 5)))';
   assert.deepEqual(links(source), [
     ["add", "function.Add"], ["add", "function.Add"],
     ["if", "instruction.If"], ["add", "function.Add"]
@@ -189,33 +213,35 @@ test("keeps nested braces and parentheses inside their enclosing markers", () =>
 });
 
 test("unfinished editor input stays scannable", () => {
-  const source = "${(add input.quantity";
+  const source = "${add(input.quantity";
   assert.deepEqual(links(source), [["add", "function.Add"]]);
 });
 
 test("positions remain correct after supplementary Unicode characters", () => {
-  const source = '${(add "✨😀" (add 1 2))}';
+  const source = '${add("✨😀", add(1, 2))}';
   const references = functionReferences(source, functions);
   assert.equal(references.length, 2);
   assert.equal(references[1].from, source.lastIndexOf("add"));
 });
 
 test("recognizes symbolic function aliases inside expression blocks", () => {
-  assert.deepEqual(links("${((let n 2) (+ n 3))}"), [["let", "function.Bind"], ["+", "function.Add"]]);
-  assert.deepEqual(links("${(<= 2 3)}${(/= 2 3)}"), [["<=", "function.Le"], ["/=", "function.Ne"]]);
+  const source = "${{ let n = 2; n + 3; 2 <= 3; 2 != 3; }}";
+  const found = navigation.linksIn(source, functions);
+  assert.deepEqual(found.filter(item => item.signature).map(item => [source.slice(item.from, item.to), item.signature]),
+    [["let", "function.Bind"], ["+", "function.Add"], ["<=", "function.Le"], ["!=", "function.Ne"]]);
 });
 
 test("offers function completion inside nested expressions", async () => {
-  const source = "${((let n 2) (ad";
+  const source = "${add(1, ad";
   const result = await navigation.completionAt(source, source.length, undefined, [], functions);
   assert.equal(result?.options.find(item => item.label === "add")?.type, "function");
-  const symbolic = "${(if (<";
+  const symbolic = "${1 + ad";
   const symbolicResult = await navigation.completionAt(symbolic, symbolic.length, undefined, [], functions);
-  assert.equal(symbolicResult?.options.find(item => item.label === "<=")?.type, "function");
+  assert.equal(symbolicResult?.options.find(item => item.label === "add")?.type, "function");
 });
 
 test("expression loop variables keep their model path for links and completion", async () => {
-  const source = "${(for-each input.lines line line.product)}";
+  const source = "${foreach (const line of input.lines) { emit(line.product); }}";
   const link = navigation.linksIn(source, functions).find(item => source.slice(item.from, item.to) === "product");
   assert.equal(link?.path, "input.lines.product");
   const position = source.indexOf("line.product") + "line.".length;
@@ -278,7 +304,7 @@ test("modern loop declarations retain the collection path", () => {
 });
 
 test("let paths are navigable only while their lexical block is open", async () => {
-  const source = "${((let customer input.customer) customer.address.street)}";
+  const source = "${let customer = input.customer; customer.address.street}";
   const street = source.indexOf("customer.address.street") + "customer.address.".length;
   const link = navigation.linksIn(source, functions).find(item => item.from === street);
   assert.equal(link?.path, "input.customer.address.street");
@@ -288,13 +314,13 @@ test("let paths are navigable only while their lexical block is open", async () 
     { signature: "Address", properties: [{ name: "street", typeSignature: "string" }] }
   ], functions);
   assert.equal(completion?.options.find(item => item.label === "street")?.type, "property");
-  const outside = "${((let customer input.customer) customer.address)} ${customer.address}";
+  const outside = "${let customer = input.customer; customer.address} ${customer.address}";
   const last = outside.lastIndexOf("customer.address");
   assert.equal(navigation.linksIn(outside, functions).find(item => item.from === last), undefined);
 });
 
 test("nested expression loop bindings do not leak beyond the loop", () => {
-  const source = "${((for-each input.lines line line.product) line.product)}";
+  const source = "%{ foreach (const line of input.lines) { emit(line.product); } } ${line.product}";
   const first = source.indexOf("line.product");
   const second = source.lastIndexOf("line.product");
   const links = navigation.linksIn(source, functions);
@@ -305,21 +331,32 @@ test("nested expression loop bindings do not leak beyond the loop", () => {
 test("a differently named form gets its binding behavior from the catalog", () => {
   const custom = [{ name: "iterate", kind: "function", typeSignature: "custom.Iterate", opensScope: true,
     bindingNameArgument: 1, bindingSourceArgument: 0, bindingBodyArgument: 2, bindingLifetime: "body" }];
-  const source = "${(iterate input.lines item item.product)}";
+  const source = "${iterate(input.lines, item, item.product)}";
   const product = source.indexOf("item.product") + "item.".length;
   assert.equal(navigation.linksIn(source, custom).find(item => item.from === product)?.path,
     "input.lines.product");
 });
 
+test("repeat index links to its declaration in the language body", () => {
+  const source = "%{ repeat ( 3, index) { emit(index); } }";
+  const links = navigation.linksIn(source, [...functions,
+    { name: "repeat", kind: "function", typeSignature: "function.Repeat" }]);
+  const declared = source.indexOf("index");
+  const used = source.lastIndexOf("index");
+  assert.equal(links.find(item => item.from === declared)?.declarationFrom, declared);
+  assert.equal(links.find(item => item.from === used)?.declarationFrom, declared);
+  assert.equal(links.find(item => source.slice(item.from, item.to) === "repeat")?.signature, "function.Repeat");
+});
+
 test("let bindings inside an expression loop resolve through the loop variable", () => {
-  const source = "${(for-each input.lines line ((let product line.product) product.name))}";
+  const source = "%{ foreach (const line of input.lines) { let product = line.product; emit(product.name); } }";
   const name = source.indexOf("product.name") + "product.".length;
   assert.equal(navigation.linksIn(source, functions).find(item => item.from === name)?.path,
     "input.lines.product.name");
 });
 
 test("visible scaffold directives preserve loop bindings for links and completion", async () => {
-  const source = '<ul><li>%(for-each input.lines line promote: (ListItem scaffold: true))</li>'
+  const source = '<ul><li>%(foreach (const line of input.lines, promote: ListItem{scaffold: true}))</li>'
     + '<li>${line.product}</li><li>${line.}</li><li>%(end)</li></ul>';
   const link = navigation.linksIn(source, functions).find(item => source.slice(item.from, item.to) === "product");
   assert.equal(link?.path, "input.lines.product");

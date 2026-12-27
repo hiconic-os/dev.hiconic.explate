@@ -1,5 +1,5 @@
 /** Read a template foreach header in linear time, including untrusted template input. */
-export function parseForeachInstruction(source: string): { name: string; collection: string } | undefined {
+export function parseForeachInstruction(source: string): { name: string; valueName?: string; collection: string } | undefined {
   let cursor = 0;
   const skipSpace = () => { while (cursor < source.length && /\s/.test(source[cursor])) cursor++; };
   const word = () => {
@@ -18,11 +18,47 @@ export function parseForeachInstruction(source: string): { name: string; collect
   if (!/\s/.test(source[cursor] ?? "")) return;
   skipSpace();
   const name = word();
-  if (!name || !/\s/.test(source[cursor] ?? "")) return;
+  if (!name) return;
   skipSpace();
+  let valueName: string | undefined;
+  if (source[cursor] === ",") {
+    if (qualifier !== "const") return;
+    cursor++; skipSpace();
+    if (word() !== qualifier || !/\s/.test(source[cursor] ?? "")) return;
+    skipSpace(); valueName = word();
+    if (!valueName || valueName === name) return;
+    skipSpace();
+  }
   if (word() !== "of" || !/\s/.test(source[cursor] ?? "")) return;
   skipSpace();
   if (source.at(-1) !== ")") return;
-  const collection = source.slice(cursor, -1).trim();
-  return collection ? { name, collection } : undefined;
+  const collection = withoutForeachPromote(source)?.slice(cursor, -1).trim();
+  return collection ? { name, ...(valueName ? { valueName } : {}), collection } : undefined;
+}
+
+/** Strip the HTML/Word structure option while preserving every position before it. */
+export function withoutForeachPromote(source: string): string | undefined {
+  if (!source.trimEnd().endsWith(")")) return;
+  let depth = 0, quote = "", escaped = false;
+  for (let cursor = source.indexOf("(") + 1; cursor < source.length - 1; cursor++) {
+    const char = source[cursor];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === quote) quote = "";
+      continue;
+    }
+    if (char === "\"" || char === "'") { quote = char; continue; }
+    if (char === "(" || char === "[" || char === "{") depth++;
+    else if (")]}".includes(char)) depth--;
+    else if (char === "," && depth === 0) {
+      let start = cursor + 1;
+      while (start < source.length - 1 && /\s/.test(source[start])) start++;
+      if (!source.startsWith("promote", start) || /[\w]/.test(source[start + 7] ?? "")) continue;
+      const option = source.slice(start, -1).trim();
+      if (!/^promote\s*:\s*(?:Row|Cell|ListItem)\s*\{\s*(?:scaffold\s*:\s*(?:true|false)\s*)?\}$/.test(option)) return;
+      return source.slice(0, cursor) + ")";
+    }
+  }
+  return source;
 }

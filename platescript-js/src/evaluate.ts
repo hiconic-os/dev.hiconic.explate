@@ -2,6 +2,7 @@ import { parseForeachInstruction } from "./foreachSyntax.js";
 import { parseExpression, parseTemplate, type Expression, type PlateContext, type PlateFunction,
   type PlateReason, type PlateResult, type PlateSegment, type PlateTemplate, type PlateTypeCatalog, type SourceRange } from "./index.js";
 import { expandHtmlStructure } from "./html.js";
+import { scanTemplateSwitch } from "./templateSwitch.js";
 
 type EnumValue = { __plateEnum: true; typeName?: string; constant: string };
 type TimeSpan = { __plateTimeSpan: true; value: number; unit: string };
@@ -101,7 +102,16 @@ export function runFunction(definition: PlateFunction, receiver: unknown, args: 
   return failure("TypeError", `Function '${definition.name}' has no implementation`, range);
 }
 
+function modulo(left: unknown, right: unknown, range: SourceRange): number {
+  if (typeof left !== "number" || typeof right !== "number")
+    return failure("TypeError", "Modulo expects two numbers", range);
+  if (right === 0) return failure("TypeError", "Division by zero", range);
+  return left % right;
+}
+
 export function builtInCall(name: string, receiver: unknown, args: unknown[], context: PlateContext, range: SourceRange): unknown {
+  if (name === "modulo" && receiver === undefined && args.length === 2)
+    return modulo(args[0], args[1], range);
   if (name === "emit" && receiver === undefined) {
     if (!context.emit) return failure("EvaluationError", "emit() requires a template output sink", range);
     context.emit(args[0]);
@@ -333,11 +343,15 @@ export function evalNode(node: Expression, context: PlateContext, locals: Record
     }
     case "forEach": {
       const source = evalNode(node.source, context, locals, depth);
+      if (node.valueName ? !(source instanceof Map) : source instanceof Map)
+        return failure("TypeError", node.valueName ? "Map foreach requires a map" : "Map foreach requires key and value bindings", node.range);
       if (source == null || typeof (source as Iterable<unknown>)[Symbol.iterator] !== "function")
         return failure("TypeError", "for requires an iterable collection", node.range);
       for (const item of source as Iterable<unknown>) {
         const scoped = Object.create(locals) as Record<string, unknown>;
-        Object.defineProperty(scoped, node.name, { value: item, writable: node.mutable, enumerable: true });
+        const [key, value] = node.valueName ? item as [unknown, unknown] : [item, undefined];
+        Object.defineProperty(scoped, node.name, { value: key, writable: node.mutable, enumerable: true });
+        if (node.valueName) Object.defineProperty(scoped, node.valueName, { value, writable: node.mutable, enumerable: true });
         try { evalNode(node.body, context, scoped, depth); }
         catch (signal) { if (signal instanceof LoopSignal) { if (signal.kind === "break") break; else continue; } throw signal; }
       }
@@ -357,15 +371,24 @@ export function evalNode(node: Expression, context: PlateContext, locals: Record
       if (!Number.isInteger(count) || (count as number) < 0 || (count as number) > 100_000)
         return failure("TypeError", "repeat requires a non-negative integer within the evaluation limit", node.range);
       for (let index = 0; index < (count as number); index++) {
-        try { evalNode(node.body, context, locals, depth); }
+        const scoped = Object.create(locals) as Record<string, unknown>;
+        if (node.indexName) Object.defineProperty(scoped, node.indexName,
+          { value: index, writable: false, enumerable: true });
+        try { evalNode(node.body, context, scoped, depth); }
         catch (signal) { if (signal instanceof LoopSignal) { if (signal.kind === "break") break; else continue; } throw signal; }
       }
       return null;
     }
     case "switch": {
       const selector = evalNode(node.selector, context, locals, depth);
-      const matching = node.choices.find(choice => choice.value && evalNode(choice.value, context, locals, depth) === selector)
-        ?? node.choices.find(choice => !choice.value);
+      const matching = node.choices.find(choice => {
+        if (choice.value) return evalNode(choice.value, context, locals, depth) === selector;
+        if (!choice.when) return false;
+        const condition = evalNode(choice.when, context, locals, depth);
+        if (typeof condition !== "boolean") return failure("TypeError", "switch when condition must be boolean", choice.when.range);
+        return condition;
+      })
+        ?? node.choices.find(choice => !choice.value && !choice.when);
       if (matching) evalNode(matching.body, context, locals, depth);
       return null;
     }
@@ -437,7 +460,7 @@ export function evalNode(node: Expression, context: PlateContext, locals: Record
         case "-": return Number(left) - Number(right);
         case "*": return Number(left) * Number(right);
         case "/": return Number(left) / Number(right);
-        case "%": return Number(left) % Number(right);
+        case "%": return modulo(left, right, node.range);
         case "==": return left === right;
         case "!=": return left !== right;
         case "<": return (left as number) < (right as number);
@@ -644,6 +667,36 @@ function evaluateStructured(segments: PlateSegment[], context: PlateContext, mod
         continue;
       }
       const source = segment.source;
+      if (source === "break()" || source === "continue()")
+        throw new LoopSignal(source.slice(0, -2) as "break" | "continue", segment.range);
+      const switchPlan = scanTemplateSwitch(segments, i, to);
+      if (switchPlan) {
+        if (switchPlan.reasons.length) { reasons.push(...switchPlan.reasons); return; }
+        const plan = switchPlan.value!;
+        const read = (expression: string, from: number): unknown => {
+          const parsed = parseExpression(expression, from);
+          if (parsed.reasons.length) { reasons.push(...parsed.reasons); return; }
+          const result = evaluateExpression(parsed.value!, scoped);
+          if (result.reasons.length) reasons.push(...result.reasons);
+          return result.value;
+        };
+        const selector = read(plan.selector, plan.selectorFrom);
+        if (reasons.length) return;
+        let selected = plan.clauses.find(clause => clause.kind === "default");
+        for (const clause of plan.clauses) {
+          if (clause.kind === "default") continue;
+          const candidate = read(clause.expression!, clause.expressionFrom!);
+          if (reasons.length) return;
+          if (clause.kind === "when" && typeof candidate !== "boolean") {
+            reasons.push({ type: "TypeError", text: "switch when condition must be boolean", range: segments[clause.from - 1].range });
+            return;
+          }
+          if (clause.kind === "when" ? candidate : candidate === selector) { selected = clause; break; }
+        }
+        if (selected) execute(selected.from, selected.to, Object.create(values) as Record<string, unknown>, depth + 1);
+        i = plan.end;
+        continue;
+      }
       const loop = parseForeachInstruction(source);
       const conditional = /^if\s*\(([\s\S]*)\)$/.exec(source);
       const repeat = /^repeat\s*\(\s*([\s\S]*?)\s*(?:,\s*([A-Za-z_]\w*)\s*)?\)$/.exec(source);
@@ -669,6 +722,9 @@ function evaluateStructured(segments: PlateSegment[], context: PlateContext, mod
         if (reasons.length) return;
         if (loop) {
           const collection = initial;
+          if (loop.valueName ? !(collection instanceof Map) : collection instanceof Map) {
+            reasons.push({ type: "TypeError", text: loop.valueName ? "Map foreach requires a map" : "Map foreach requires key and value bindings", range: segment.range }); return;
+          }
           if (collection == null || typeof collection === "string" || typeof (collection as Iterable<unknown>)[Symbol.iterator] !== "function") {
             reasons.push({ type: "TypeError", text: "foreach requires an iterable collection", range: segment.range }); return;
           }
@@ -676,8 +732,15 @@ function evaluateStructured(segments: PlateSegment[], context: PlateContext, mod
           for (const item of collection as Iterable<unknown>) {
             if (++count > 100_000) { reasons.push({ type: "EvaluationError", text: "foreach exceeded the iteration limit", range: segment.range }); break; }
             const nested = Object.create(values) as Record<string, unknown>;
-            Object.defineProperty(nested, loop.name, { value: item, writable: false, enumerable: true });
-            execute(i + 1, branch < 0 ? end : branch, nested, depth + 1);
+            const [key, value] = loop.valueName ? item as [unknown, unknown] : [item, undefined];
+            Object.defineProperty(nested, loop.name, { value: key, writable: false, enumerable: true });
+            if (loop.valueName) Object.defineProperty(nested, loop.valueName, { value, writable: false, enumerable: true });
+            try { execute(i + 1, branch < 0 ? end : branch, nested, depth + 1); }
+            catch (signal) {
+              if (!(signal instanceof LoopSignal)) throw signal;
+              if (signal.kind === "break") break;
+              continue;
+            }
             if (reasons.length) break;
           }
           if (count === 0 && branch >= 0) execute(branch + 1, end, Object.create(values) as Record<string, unknown>, depth + 1);
@@ -688,20 +751,31 @@ function evaluateStructured(segments: PlateSegment[], context: PlateContext, mod
           for (let index = 0; index < (initial as number) && !reasons.length; index++) {
             const nested = Object.create(values) as Record<string, unknown>;
             if (repeat[2]) Object.defineProperty(nested, repeat[2], { value: index, writable: false, enumerable: true });
-            execute(i + 1, end, nested, depth + 1);
+            try { execute(i + 1, end, nested, depth + 1); }
+            catch (signal) {
+              if (!(signal instanceof LoopSignal)) throw signal;
+              if (signal.kind === "break") break;
+              continue;
+            }
           }
         } else if (whileLoop) {
           let iterations = 0;
           while ((iterations === 0 ? initial : evaluateValue()) && !reasons.length) {
             if (++iterations > 100_000) { reasons.push({ type: "EvaluationError", text: "while exceeded the iteration limit", range: segment.range }); break; }
-            execute(i + 1, end, Object.create(values) as Record<string, unknown>, depth + 1);
+            try { execute(i + 1, end, Object.create(values) as Record<string, unknown>, depth + 1); }
+            catch (signal) {
+              if (!(signal instanceof LoopSignal)) throw signal;
+              if (signal.kind === "break") break;
+              continue;
+            }
           }
         } else if (initial) execute(i + 1, branch < 0 ? end : branch, Object.create(values) as Record<string, unknown>, depth + 1);
         else if (branch >= 0) execute(branch + 1, end, Object.create(values) as Record<string, unknown>, depth + 1);
         i = end;
         continue;
       }
-      if (source === "end" || source === "else" || source === "empty") {
+      if (source === "end" || source === "else" || source === "empty" || source === "default" ||
+          /^(?:case|when)\s*\(/.test(source)) {
         reasons.push({ type: "ParseError", text: `Unmatched %(${source})`, range: segment.range }); return;
       }
       const parsed = parseExpression(source, segment.range.from + 2);
@@ -710,7 +784,11 @@ function evaluateStructured(segments: PlateSegment[], context: PlateContext, mod
       if (evaluated.reasons.length) reasons.push(...evaluated.reasons);
     }
   };
-  execute(0, segments.length, context.values ?? {}, 0);
+  try { execute(0, segments.length, context.values ?? {}, 0); }
+  catch (signal) {
+    if (!(signal instanceof LoopSignal)) throw signal;
+    reasons.push({ type: "TypeError", text: `${signal.kind} requires a loop`, range: signal.range });
+  }
   return reasons.length ? { reasons } : { value: output, reasons: [] };
 }
 
@@ -781,6 +859,19 @@ export function evaluateHtmlDom(root: Element, context: PlateContext): PlateResu
 }
 
 /** Runtime-neutral model validation; hiconic.js can supply the catalog from its reflections. */
+function typeArguments(signature: string): string[] {
+  const body = signature.slice(signature.indexOf("<") + 1, -1);
+  const result: string[] = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === "<") depth++;
+    else if (body[i] === ">") depth--;
+    else if (body[i] === "," && depth === 0) { result.push(body.slice(start, i).trim()); start = i + 1; }
+  }
+  result.push(body.slice(start).trim());
+  return result;
+}
+
 export function validateExpression(expression: Expression, inputType: string, types: PlateTypeCatalog): PlateReason[] {
   const reasons: PlateReason[] = [];
   const infer = (node: Expression, scope: Record<string, string | undefined> = { input: inputType }): string | undefined => {
@@ -809,13 +900,22 @@ export function validateExpression(expression: Expression, inputType: string, ty
       case "ifStatement": infer(node.test, scope); infer(node.yes, scope); if (node.no) infer(node.no, scope); return undefined;
       case "forEach": {
         const source = infer(node.source, scope);
+        const map = source?.startsWith("map<") ? typeArguments(source) : undefined;
         const element = /^(?:list|set)<(.+)>$/.exec(source ?? "")?.[1];
-        infer(node.body, { ...scope, [node.name]: element });
+        if (node.valueName ? !map || map.length !== 2 : Boolean(map))
+          reasons.push({ type: "TypeError", text: node.valueName ? "Two foreach bindings require a map" : "Map foreach requires key and value bindings", range: node.range });
+        infer(node.body, { ...scope, [node.name]: node.valueName ? map?.[0] : element,
+          ...(node.valueName ? { [node.valueName]: map?.[1] } : {}) });
         return undefined;
       }
       case "while": infer(node.test, scope); infer(node.body, scope); return undefined;
-      case "repeat": infer(node.count, scope); infer(node.body, scope); return undefined;
-      case "switch": infer(node.selector, scope); for (const choice of node.choices) { if (choice.value) infer(choice.value, scope); infer(choice.body, scope); } return undefined;
+      case "repeat": infer(node.count, scope); infer(node.body,
+        node.indexName ? { ...scope, [node.indexName]: "integer" } : scope); return undefined;
+      case "switch": infer(node.selector, scope); for (const choice of node.choices) {
+        if (choice.value) infer(choice.value, scope);
+        if (choice.when) infer(choice.when, scope);
+        infer(choice.body, scope);
+      } return undefined;
       case "break": case "continue": return undefined;
       case "array": node.elements.forEach(element => infer(element, scope)); return "list";
       case "typedCollection": node.elements.forEach(element => infer(element, scope)); return `${node.collection}<${node.elementType}>`;

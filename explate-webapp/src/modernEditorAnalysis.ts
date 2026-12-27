@@ -59,7 +59,13 @@ class Semantics {
   }
   initial(bindings: Map<string, string>): Scope {
     const scope: Scope = new Map();
-    for (const [name, path] of bindings) scope.set(name, { path, signature: this.pathType(path) });
+    for (const [name, path] of bindings) {
+      if (path.startsWith("@map-key:") || path.startsWith("@map-value:")) {
+        const key = path.startsWith("@map-key:");
+        const source = path.slice(key ? "@map-key:".length : "@map-value:".length);
+        scope.set(name, { signature: part(this.pathType(source) ?? "", key ? 0 : 1) });
+      } else scope.set(name, { path, signature: this.pathType(path) });
+    }
     scope.set("input", { path: "input", signature: this.rootType });
     return scope;
   }
@@ -106,11 +112,24 @@ class Semantics {
     return { signature: node.typeName ?? value.signature, path: value.path,
       declarationFrom: at >= 0 && at < node.value.range.from ? at : node.range.from };
   }
-  loopBinding(node: Extract<Expression, {kind: "forEach"}>, scope: Scope): SymbolInfo {
+  loopBinding(node: Extract<Expression, {kind: "forEach"}>, scope: Scope, index = 0): SymbolInfo {
     const source = this.infer(node.source, scope);
-    const at = this.position(node, "declaration")?.from ?? -1;
-    return { signature: part(source.signature ?? ""), path: source.path,
+    const at = node.syntax?.filter(span => span.role === "declaration")[index]?.range.from ?? -1;
+    return { signature: part(source.signature ?? "", node.valueName ? index : 0), path: node.valueName ? undefined : source.path,
       declarationFrom: at < 0 ? node.range.from : at };
+  }
+  callBinding(node: Extract<Expression, {kind: "call"}>, scope: Scope, definition: ExplateFunction | undefined):
+      { body: number; scope: Scope } | undefined {
+    if (node.receiver || definition?.bindingLifetime !== "body" || definition.bindingNameArgument == null ||
+        definition.bindingSourceArgument == null || definition.bindingBodyArgument == null) return;
+    const name = node.args[definition.bindingNameArgument];
+    const source = node.args[definition.bindingSourceArgument];
+    if (name?.kind !== "name" || !source || !node.args[definition.bindingBodyArgument]) return;
+    const value = this.infer(source, scope);
+    const nested = new Map(scope);
+    nested.set(name.name, { signature: part(value.signature ?? ""), path: value.path,
+      declarationFrom: name.range.from });
+    return { body: definition.bindingBodyArgument, scope: nested };
   }
   position(node: Expression, role: string) { return node.syntax?.find(span => span.role === role)?.range; }
   link(node: Expression, scope: Scope, links: TemplateLink[], expected?: string): void {
@@ -169,7 +188,11 @@ class Semantics {
           { memberReceiverPath: receiver.path, functionName: node.name, functionKind: "member" });
         else if (scope.get(node.name)?.declarationFrom !== undefined)
           add(range.from, range.to, { declarationFrom: scope.get(node.name)!.declarationFrom });
-        for (const argument of node.args) this.link(argument, scope, links);
+        const binding = this.callBinding(node, scope, definition);
+        for (let index = 0; index < node.args.length; index++) {
+          if (binding && index === definition?.bindingNameArgument) continue;
+          this.link(node.args[index], binding && index === binding.body ? binding.scope : scope, links);
+        }
         return;
       }
       case "typed": {
@@ -213,6 +236,27 @@ class Semantics {
         add(binding.declarationFrom!, binding.declarationFrom! + node.name.length,
           binding.path ? { path: binding.path } : { declarationFrom: binding.declarationFrom });
         const nested = new Map(scope); nested.set(node.name, binding);
+        if (node.valueName) {
+          const value = this.loopBinding(node, scope, 1);
+          add(value.declarationFrom!, value.declarationFrom! + node.valueName.length,
+            { declarationFrom: value.declarationFrom });
+          nested.set(node.valueName, value);
+        }
+        this.link(node.body, nested, links);
+        return;
+      }
+      case "repeat": {
+        const form = this.function("repeat");
+        const keyword = this.position(node, "keyword");
+        if (form && keyword) add(keyword.from, keyword.to,
+          { signature: form.typeSignature, functionName: form.name, functionKind: "function" });
+        this.link(node.count, scope, links);
+        const nested = new Map(scope);
+        const declaration = this.position(node, "declaration");
+        if (node.indexName && declaration) {
+          nested.set(node.indexName, { signature: "integer", declarationFrom: declaration.from });
+          add(declaration.from, declaration.to, { declarationFrom: declaration.from });
+        }
         this.link(node.body, nested, links);
         return;
       }
@@ -254,7 +298,7 @@ class Semantics {
           { signature: operator.typeSignature, functionName: operator.name, functionKind: "function" });
         return;
       }
-      case "ifStatement": case "while": case "repeat": case "switch": {
+      case "ifStatement": case "while": case "switch": {
         const form = this.function(node.kind === "ifStatement" ? "if" : node.kind);
         const keyword = this.position(node, "keyword");
         if (form && keyword) add(keyword.from, keyword.to,
@@ -279,7 +323,21 @@ class Semantics {
     }
     if (node.kind === "forEach" && position >= node.body.range.from) {
       const nested = new Map(scope); nested.set(node.name, this.loopBinding(node, scope));
+      if (node.valueName) nested.set(node.valueName, this.loopBinding(node, scope, 1));
       return this.scopeAt(node.body, position, nested);
+    }
+    if (node.kind === "repeat" && node.indexName && position >= node.body.range.from) {
+      const nested = new Map(scope);
+      nested.set(node.indexName, { signature: "integer", declarationFrom: this.position(node, "declaration")?.from });
+      return this.scopeAt(node.body, position, nested);
+    }
+    if (node.kind === "call") {
+      const receiver = node.receiver ? this.infer(node.receiver, scope) : undefined;
+      const definition = receiver ? this.member(receiver.signature, node.name) : this.function(node.name);
+      const binding = this.callBinding(node, scope, definition);
+      const body = binding && node.args[binding.body];
+      if (body && body.range.from <= position && position <= body.range.to)
+        return this.scopeAt(body, position, binding.scope);
     }
     for (const child of expressionChildren(node))
       if (child.range.from <= position && position <= child.range.to) return this.scopeAt(child, position, scope);

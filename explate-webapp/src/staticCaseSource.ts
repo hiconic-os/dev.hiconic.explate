@@ -77,11 +77,11 @@ export class StaticCaseSource implements ExplateCaseSource {
   async resource(id: string, key: string): Promise<Blob> { return (await this.source(id)).resource(id, key); }
   async type(id: string, signature: string): Promise<ExplateType> { return (await this.source(id)).type(id, signature); }
   async functions(id: string): Promise<ExplateFunctions> { return (await this.source(id)).functions(id); }
-  async html(id: string, source: string, dialect: "classic" | "modern"): Promise<ExplateHtmlResult> {
-    return (await this.source(id)).html(id, source, dialect);
+  async html(id: string, source: string): Promise<ExplateHtmlResult> {
+    return (await this.source(id)).html(id, source);
   }
-  async validate(id: string, source: string, dialect: "classic" | "modern"): Promise<boolean> {
-    return (await this.source(id)).validate(id, source, dialect);
+  async validate(id: string, source: string): Promise<boolean> {
+    return (await this.source(id)).validate(id, source);
   }
   async document(): Promise<ExplateDocumentResult> {
     throw new Error("Word evaluation requires an Explate server");

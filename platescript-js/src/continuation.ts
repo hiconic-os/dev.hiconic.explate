@@ -3,6 +3,7 @@ import { parseExpression, parseTemplate, type Expression, type PlateContext, typ
   type PlateTemplate, type SourceRange } from "./index.js";
 import { evalNode, escapedOutput, LoopSignal, matchesType, PlateFailure } from "./evaluate.js";
 import { expandHtmlStructure } from "./html.js";
+import { scanTemplateSwitch } from "./templateSwitch.js";
 
 type Locals = Record<string, unknown>;
 type Frame = { node: Expression; locals: Locals; stage: number; values: unknown[]; children?: Expression[];
@@ -55,6 +56,8 @@ export class PlateExpressionContinuation {
           if (frame.stage === 0) { frame.stage = 1; this.frames.push({ node: node.source, locals: frame.locals, stage: 0, values: [] }); }
           else if (frame.stage === 1) {
             const source = frame.values[0];
+            if (node.valueName ? !(source instanceof Map) : source instanceof Map)
+              throw new PlateFailure({ type: "TypeError", text: node.valueName ? "Map foreach requires a map" : "Map foreach requires key and value bindings", range: node.range });
             if (source == null || typeof (source as Iterable<unknown>)[Symbol.iterator] !== "function")
               throw new PlateFailure({ type: "TypeError", text: "for requires an iterable collection", range: node.range });
             frame.items = Array.from(source as Iterable<unknown>); frame.cursor = 0; frame.stage = 2;
@@ -62,7 +65,10 @@ export class PlateExpressionContinuation {
             if (frame.values.length > 1) frame.values.length = 1;
             if (frame.cursor! >= 100_000) throw new PlateFailure({ type: "EvaluationError", text: "for exceeded the iteration limit", range: node.range });
             const scope = Object.create(frame.locals) as Locals;
-            Object.defineProperty(scope, node.name, { value: frame.items![frame.cursor!++], writable: node.mutable, enumerable: true });
+            const item = frame.items![frame.cursor!++];
+            const [key, value] = node.valueName ? item as [unknown, unknown] : [item, undefined];
+            Object.defineProperty(scope, node.name, { value: key, writable: node.mutable, enumerable: true });
+            if (node.valueName) Object.defineProperty(scope, node.valueName, { value, writable: node.mutable, enumerable: true });
             this.frames.push({ node: node.body, locals: scope, stage: 0, values: [] });
           } else this.complete(null);
           continue;
@@ -86,7 +92,10 @@ export class PlateExpressionContinuation {
             frame.cursor = 0; frame.stage = 2;
           } else if (frame.cursor! < (frame.values[0] as number)) {
             if (frame.values.length > 1) frame.values.length = 1;
-            frame.cursor!++; this.frames.push({ node: node.body, locals: frame.locals, stage: 0, values: [] });
+            const scope = Object.create(frame.locals) as Locals;
+            if (node.indexName) Object.defineProperty(scope, node.indexName,
+              { value: frame.cursor, writable: false, enumerable: true });
+            frame.cursor!++; this.frames.push({ node: node.body, locals: scope, stage: 0, values: [] });
           } else this.complete(null);
           continue;
         }
@@ -99,12 +108,15 @@ export class PlateExpressionContinuation {
               else { frame.stage = 3; this.frames.push({ node: frame.selected, locals: frame.locals, stage: 0, values: [] }); }
             } else {
               const choice = node.choices[frame.cursor!];
-              if (!choice.value) { frame.selected = choice.body; frame.cursor!++; }
-              else { frame.stage = 2; this.frames.push({ node: choice.value, locals: frame.locals, stage: 0, values: [] }); }
+              if (!choice.value && !choice.when) { frame.selected = choice.body; frame.cursor!++; }
+              else { frame.stage = 2; this.frames.push({ node: (choice.value ?? choice.when)!, locals: frame.locals, stage: 0, values: [] }); }
             }
           } else if (frame.stage === 2) {
             const candidate = frame.values.pop();
-            if (candidate === frame.values[0]) { frame.stage = 3;
+            if (node.choices[frame.cursor!].when && typeof candidate !== "boolean")
+              throw new PlateFailure({ type: "TypeError", text: "switch when condition must be boolean",
+                range: node.choices[frame.cursor!].when!.range });
+            if (node.choices[frame.cursor!].when ? candidate === true : candidate === frame.values[0]) { frame.stage = 3;
               this.frames.push({ node: node.choices[frame.cursor!].body, locals: frame.locals, stage: 0, values: [] }); }
             else { frame.cursor!++; frame.stage = 1; }
           } else this.complete(null);
@@ -227,7 +239,8 @@ function children(node: Expression): Expression[] {
     case "forEach": return [node.source, node.body];
     case "while": return [node.test, node.body];
     case "repeat": return [node.count, node.body];
-    case "switch": return [node.selector, ...node.choices.flatMap(choice => [...choice.value ? [choice.value] : [], choice.body])];
+    case "switch": return [node.selector, ...node.choices.flatMap(choice => [
+      ...choice.value ? [choice.value] : [], ...choice.when ? [choice.when] : [], choice.body])];
     case "array": case "typedCollection": return node.elements;
     case "property": return [node.receiver];
     case "index": return [node.receiver, node.index];
@@ -277,6 +290,37 @@ export async function evaluateTemplateAsync(template: PlateTemplate | string, co
         emit: value => { output += escapedOutput(value, scoped, mode); } };
       if (segment.kind === "instruction") {
         const source = segment.source;
+        if (source === "break()" || source === "continue()")
+          throw new LoopSignal(source.slice(0, -2) as "break" | "continue", segment.range);
+        const switchPlan = scanTemplateSwitch(segments, i, to);
+        if (switchPlan) {
+          if (switchPlan.reasons.length) return { reasons: switchPlan.reasons };
+          const plan = switchPlan.value!;
+          const read = async (expression: string, from: number): Promise<PlateResult<unknown>> => {
+            const parsed = parseExpression(expression, from);
+            return parsed.reasons.length ? { reasons: parsed.reasons }
+              : new PlateExpressionContinuation(parsed.value!, scoped).run();
+          };
+          const selector = await read(plan.selector, plan.selectorFrom);
+          if (selector.reasons.length) return { reasons: selector.reasons };
+          let selected = plan.clauses.find(clause => clause.kind === "default");
+          for (const clause of plan.clauses) {
+            if (clause.kind === "default") continue;
+            const candidate = await read(clause.expression!, clause.expressionFrom!);
+            if (candidate.reasons.length) return { reasons: candidate.reasons };
+            if (clause.kind === "when" && typeof candidate.value !== "boolean")
+              return { reasons: [{ type: "TypeError", text: "switch when condition must be boolean",
+                range: segments[clause.from - 1].range }] };
+            if (clause.kind === "when" ? candidate.value : candidate.value === selector.value) {
+              selected = clause; break;
+            }
+          }
+          if (selected) {
+            const result = await execute(selected.from, selected.to, Object.create(values) as Locals);
+            if (result.reasons.length) return result;
+          }
+          i = plan.end; continue;
+        }
         const loop = parseForeachInstruction(source);
         const conditional = /^if\s*\(([\s\S]*)\)$/.exec(source);
         const repeat = /^repeat\s*\(\s*([\s\S]*?)\s*(?:,\s*([A-Za-z_]\w*)\s*)?\)$/.exec(source);
@@ -297,15 +341,26 @@ export async function evaluateTemplateAsync(template: PlateTemplate | string, co
           if (test.reasons.length) return { reasons: test.reasons };
           if (loop) {
             const items = test.value;
-            if (items == null || typeof (items as Iterable<unknown>)[Symbol.iterator] !== "function")
+            if (loop.valueName ? !(items instanceof Map) : items instanceof Map)
+              return { reasons: [{ type: "TypeError", text: loop.valueName ? "Map foreach requires a map" : "Map foreach requires key and value bindings", range: segment.range }] };
+            if (items == null || typeof items === "string" ||
+                typeof (items as Iterable<unknown>)[Symbol.iterator] !== "function")
               return { reasons: [{ type: "TypeError", text: "foreach requires an iterable collection", range: segment.range }] };
             let count = 0;
             for (const item of items as Iterable<unknown>) {
               if (++count > 100_000) return { reasons: [{ type: "EvaluationError", text: "foreach exceeded the iteration limit", range: segment.range }] };
               const nested = Object.create(values) as Locals;
-              Object.defineProperty(nested, loop.name, { value: item, writable: false, enumerable: true });
-              const result = await execute(i + 1, branch < 0 ? end : branch, nested);
-              if (result.reasons.length) return result;
+              const [key, value] = loop.valueName ? item as [unknown, unknown] : [item, undefined];
+              Object.defineProperty(nested, loop.name, { value: key, writable: false, enumerable: true });
+              if (loop.valueName) Object.defineProperty(nested, loop.valueName, { value, writable: false, enumerable: true });
+              try {
+                const result = await execute(i + 1, branch < 0 ? end : branch, nested);
+                if (result.reasons.length) return result;
+              } catch (signal) {
+                if (!(signal instanceof LoopSignal)) throw signal;
+                if (signal.kind === "break") break;
+                continue;
+              }
             }
             if (!count && branch >= 0) { const result = await execute(branch + 1, end, Object.create(values) as Locals);
               if (result.reasons.length) return result; }
@@ -315,15 +370,27 @@ export async function evaluateTemplateAsync(template: PlateTemplate | string, co
             for (let index = 0; index < (test.value as number); index++) {
               const nested = Object.create(values) as Locals;
               if (repeat[2]) Object.defineProperty(nested, repeat[2], { value: index, writable: false, enumerable: true });
-              const result = await execute(i + 1, end, nested);
-              if (result.reasons.length) return result;
+              try {
+                const result = await execute(i + 1, end, nested);
+                if (result.reasons.length) return result;
+              } catch (signal) {
+                if (!(signal instanceof LoopSignal)) throw signal;
+                if (signal.kind === "break") break;
+                continue;
+              }
             }
           } else if (whileLoop) {
             let active = test.value, iterations = 0;
             while (active) {
               if (++iterations > 100_000) return { reasons: [{ type: "EvaluationError", text: "while exceeded the iteration limit", range: segment.range }] };
-              const result = await execute(i + 1, end, Object.create(values) as Locals);
-              if (result.reasons.length) return result;
+              try {
+                const result = await execute(i + 1, end, Object.create(values) as Locals);
+                if (result.reasons.length) return result;
+              } catch (signal) {
+                if (!(signal instanceof LoopSignal)) throw signal;
+                if (signal.kind === "break") break;
+                continue;
+              }
               const again = await new PlateExpressionContinuation(expression.value!, scoped).run();
               if (again.reasons.length) return { reasons: again.reasons };
               active = again.value;
@@ -336,7 +403,8 @@ export async function evaluateTemplateAsync(template: PlateTemplate | string, co
           }
           i = end; continue;
         }
-        if (source === "end" || source === "else" || source === "empty")
+        if (source === "end" || source === "else" || source === "empty" || source === "default" ||
+            /^(?:case|when)\s*\(/.test(source))
           return { reasons: [{ type: "ParseError", text: `Unmatched %(${source})`, range: segment.range }] };
         const expression = parseExpression(source, segment.range.from + 2);
         if (expression.reasons.length) return { reasons: expression.reasons };
@@ -350,6 +418,11 @@ export async function evaluateTemplateAsync(template: PlateTemplate | string, co
     }
     return { value: null, reasons: [] };
   };
-  const result = await execute(0, segments.length, context.values ?? {});
+  let result: PlateResult<null>;
+  try { result = await execute(0, segments.length, context.values ?? {}); }
+  catch (signal) {
+    if (!(signal instanceof LoopSignal)) throw signal;
+    return { reasons: [{ type: "TypeError", text: `${signal.kind} requires a loop`, range: signal.range }] };
+  }
   return result.reasons.length ? { reasons: result.reasons } : { value: output, reasons: [] };
 }

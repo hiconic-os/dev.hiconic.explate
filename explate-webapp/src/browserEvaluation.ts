@@ -1,8 +1,6 @@
 import { evaluateTemplateAsync, expandHtmlStructure, parseTemplate, validateExpression, type PlateFunction, type PlateReason, type PlateTypeCatalog } from "@dev.hiconic/platescript";
 import type { ExplateCaseEnvelope, ExplateEnumConstant, ExplateFunction, ExplateProperty, ExplateType, ExplateUseCase } from "@dev.hiconic/explate_explate-api-model";
 import type { ExplateCaseSource, ExplateDiagnostic } from "./api";
-import { hc } from "@dev.hiconic/hc-js-base";
-import { TransientSource } from "@dev.hiconic/gm_transient-resource-model";
 
 export type BrowserResult = { html?: string; diagnostics: ExplateDiagnostic[]; reason?: string };
 
@@ -47,9 +45,8 @@ function diagnostics(reasons: PlateReason[]): ExplateDiagnostic[] {
 }
 
 export async function evaluateInBrowser(source: string, useCase: ExplateUseCase, types: ExplateType[],
-  validateOnly = false, dialect: "classic" | "modern" = "modern", availableFunctions: ExplateFunction[] = [],
+  validateOnly = false, availableFunctions: ExplateFunction[] = [],
   envelope?: ExplateCaseEnvelope, caseSource?: ExplateCaseSource): Promise<BrowserResult> {
-  if (dialect !== "modern") return { diagnostics: [], reason: "Browser evaluation supports modern PlateScript only; use server evaluation for classic syntax" };
   if (!types.some(type => type.signature === useCase.inputType))
     return { diagnostics: [], reason: `Input type ${useCase.inputType} is unavailable in the browser model catalog` };
   const parsed = parseTemplate(expandHtmlStructure(source));
@@ -108,9 +105,15 @@ export async function evaluateInBrowser(source: string, useCase: ExplateUseCase,
         if (!pending) {
           pending = (async () => {
             const resourceSource = (resource as { resourceSource?: unknown }).resourceSource;
-            const blob = caseSource.kind === "api" && resourceSource && TransientSource.isInstance(resourceSource)
-              ? hc.resources.hasBlob(resourceSource as TransientSource)
-              : await caseSource.resource(useCase.useCaseId, key);
+            let blob: Blob;
+            if (caseSource.kind === "api" && resourceSource) {
+              const [{ hc }, { TransientSource }] = await Promise.all([
+                import("@dev.hiconic/hc-js-base"), import("@dev.hiconic/gm_transient-resource-model")
+              ]);
+              blob = TransientSource.isInstance(resourceSource)
+                ? hc.resources.hasBlob(resourceSource as Parameters<typeof hc.resources.hasBlob>[0])
+                : await caseSource.resource(useCase.useCaseId, key);
+            } else blob = await caseSource.resource(useCase.useCaseId, key);
             if (blob.size > 16 * 1024 * 1024) throw new Error("Resource is too large for a data URL (limit: 16 MiB)");
             const mime = (resource as { mimeType?: string }).mimeType || blob.type || "application/octet-stream";
             if (!/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/.test(mime))
