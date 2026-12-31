@@ -6,7 +6,7 @@
   <version>1.0.4</version>
   <dependencies>
     <dependency><groupId>dev.hiconic.explate</groupId><artifactId>explate-api-model</artifactId><version>${V.dev.hiconic.explate}</version></dependency>
-    <dependency><groupId>com.braintribe.gm</groupId><artifactId>modeled-templates</artifactId><version>${V.com.braintribe.gm}</version></dependency>
+    <dependency><groupId>dev.hiconic.platescript</groupId><artifactId>modeled-templates</artifactId><version>${V.dev.hiconic.platescript}</version></dependency>
     <dependency><groupId>hiconic.platform.reflex</groupId><artifactId>reflex-module-api</artifactId><version>${V.hiconic.platform.reflex}</version></dependency>
   </dependencies>
 </project>
