@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { build } from "esbuild";
 import { functionReferences, templateRanges } from "../src/templateSyntax.ts";
-import { parseEditorExpression, parseEditorInstruction } from "../../platescript-js/build/index.js";
+import { parseEditorExpression, parseEditorInstruction } from "@dev.hiconic/platescript";
 
 const navigationBundle = await build({ entryPoints: [new URL("../src/templateNavigation.ts", import.meta.url).pathname],
   bundle: true, format: "esm", platform: "node", write: false });

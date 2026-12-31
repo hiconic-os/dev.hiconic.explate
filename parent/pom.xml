@@ -9,7 +9,7 @@
     <java.version>25</java.version>
     <V.dev.hiconic.explate>[1.0,1.1)</V.dev.hiconic.explate>
     <V.com.braintribe.gm>[2.0,2.1)</V.com.braintribe.gm>
-    <V.dev.hiconic.platescript>1.0.0-rc</V.dev.hiconic.platescript>
+    <V.dev.hiconic.platescript>1.0.0</V.dev.hiconic.platescript>
     <V.hiconic.platform.reflex>[1.0,1.1)</V.hiconic.platform.reflex>
   </properties>
 </project>

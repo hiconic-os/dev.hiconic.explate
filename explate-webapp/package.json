@@ -25,7 +25,7 @@
     "@dev.hiconic/gm_transient-resource-model": "2.0.x",
     "@dev.hiconic/gm_meta-model": "2.0.x",
     "@dev.hiconic/hc-js-base": "2.0.x",
-    "@dev.hiconic/platescript": "file:../platescript-js",
+    "@dev.hiconic/platescript": "1.0.8",
     "@dev.hiconic/runtime": "3.0.176",
     "@dev.hiconic/tf.js_hc-js-api": "3.0.15",
     "@fontsource-variable/inter": "5.3.1",
